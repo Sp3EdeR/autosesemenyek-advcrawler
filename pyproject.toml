@@ -10,6 +10,7 @@ packages = [
     { include = "feed_formatter", from = "src" },
     { include = "dedup_filter", from = "src" },
     { include = "event_url_filter", from = "src" },
+    { include = "manual_event_proc", from = "src" },
     { include = "utilities", from = "src" }
 ]
 
@@ -47,6 +48,7 @@ mkfeed = "feed_formatter.main:main"
 event-clusterizer = "event_clusterizer.main:main"
 dedup-filter = "dedup_filter.main:main"
 event-url-filter = "event_url_filter.main:main"
+manual-event-proc = "manual_event_proc.main:main"
 concat-events = "utilities.concat_events:main"
 
 [build-system]

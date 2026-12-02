@@ -77,6 +77,10 @@ poetry run dedup-filter crawled/deduplicated_events.json crawled/new_events.json
 The filter reads the first file and writes the remaining events to the second file. It prints the
 input and output event counts.
 
+## Importing Facebook events manually
+
+In GitHub Actions, open **Manual Event Feed**, choose **Run workflow**, and paste Facebook event URLs into the text field. Check the extraction step log for skipped links.
+
 ## Developing and debugging
 
 First, set the created virtual environment's location to be within the project folder with the

@@ -1,0 +1,71 @@
+name: Manual Event Filter
+
+on:
+  workflow_dispatch:
+    inputs:
+      event_text:
+        description: Paste text containing Facebook event or share links
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-dashboard
+  queue: max
+
+env:
+  POETRY_VERSION: "2.3.4"
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Add Poetry to PATH
+        run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install Poetry
+        uses: snok/install-poetry@v1
+        with:
+          version: ${{ env.POETRY_VERSION }}
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: poetry
+      - name: Install dependencies
+        run: poetry install --no-interaction
+      - name: Extract Facebook events
+        shell: bash
+        run: |
+          jq -jr '.inputs.event_text' "$GITHUB_EVENT_PATH" |
+            poetry run python -u -m manual_event_proc.main --output "$RUNNER_TEMP/manual_events.json"
+      - name: Download current Autosesemenyek events
+        run: >-
+          poetry run python -u -m event_crawler.main
+          --crawler-filter '^autosesemenyek$'
+          --output "$RUNNER_TEMP/autosesemenyek.json"
+      - name: Filter events already in the calendar
+        id: filter
+        run: >-
+          poetry run python -u -m event_url_filter.main
+          "$RUNNER_TEMP/manual_events.json"
+          --filter "$RUNNER_TEMP/autosesemenyek.json"
+          --output "$RUNNER_TEMP/new_manual_events.json" ;
+          echo "has_events=$(jq 'length > 0' "$RUNNER_TEMP/new_manual_events.json")" >> "$GITHUB_OUTPUT"
+      - name: List new Facebook event URLs
+        if: steps.filter.outputs.has_events == 'true'
+        shell: bash
+        run: |
+          urls=$(jq -er '.[] | .manual_evt.url | strings' "$RUNNER_TEMP/new_manual_events.json")
+          printf '%s\n' "$urls"
+          {
+            printf '### Facebook events not in the calendar\n\n'
+            while IFS= read -r url; do
+              printf -- '- <%s>\n' "$url"
+            done <<< "$urls"
+          } >> "$GITHUB_STEP_SUMMARY"
