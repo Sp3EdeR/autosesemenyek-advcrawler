@@ -71,6 +71,14 @@ jobs:
         run: >-
           poetry run python -u -m dedup_filter.main
           "$RUNNER_TEMP/events-clusterized.json" feed/new_events.json
+      - name: Save previously seen undated Google events
+        shell: bash
+        run: |
+          if [[ -f feed/google_events.json ]]; then
+            jq '[.[] | select((.google_evt.dtstart // "") == "")]' feed/google_events.json
+          else
+            printf '[]\n'
+          fi > "$RUNNER_TEMP/previous_undated_google_events.json"
       - name: Download Google events
         run: >-
           poetry run python -u -m event_crawler.main
@@ -80,6 +88,7 @@ jobs:
         run: >-
           poetry run python -u -m event_url_filter.main
           --filter "$RUNNER_TEMP/autosesemenyek.json"
+          --filter "$RUNNER_TEMP/previous_undated_google_events.json"
           --output "$RUNNER_TEMP/new_google_events.json"
           feed/google_events.json
       - name: Concatenate new events

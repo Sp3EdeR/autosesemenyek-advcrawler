@@ -1,4 +1,4 @@
-"""Remove Google events whose Facebook event IDs occur in the current event feed."""
+"""Remove events whose Facebook event IDs occur in any supplied filter feed."""
 
 from __future__ import annotations
 
@@ -48,13 +48,18 @@ def filter_events(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input_json")
-    parser.add_argument("-f", "--filter", dest="filter_json", required=True)
+    parser.add_argument(
+        "-f", "--filter", dest="filter_json", action="append", required=True,
+        help="Exclude matches by URL from these feeds; may be supplied multiple times.",
+    )
     parser.add_argument("-o", "--output", dest="output_json", required=True)
     args = parser.parse_args()
 
     events = json.loads(Path(args.input_json).read_text(encoding="utf-8"))
-    current_feed = Path(args.filter_json).read_text(encoding="utf-8")
-    filtered_events = filter_events(events, current_feed)
+    filtered_events = events
+    for filter_json in args.filter_json:
+        current_feed = Path(filter_json).read_text(encoding="utf-8")
+        filtered_events = filter_events(filtered_events, current_feed)
     print(f"Filtered {len(events)} events into {len(filtered_events)} output events.")
 
     output = Path(args.output_json)
