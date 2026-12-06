@@ -64,6 +64,7 @@ jobs:
       - name: Run crawler
         env:
           CRAWLER_FILTER: ${{ inputs.crawler_filter }}
+          BRIGHTDATA_API_KEY: ${{ secrets.BRIGHTDATA_API_KEY }}
           USE_NORDVPN: ${{ inputs.use_nordvpn }}
           VPN_EXIT_IP: ${{ steps.vpn.outputs.exit-ip }}
         shell: bash
