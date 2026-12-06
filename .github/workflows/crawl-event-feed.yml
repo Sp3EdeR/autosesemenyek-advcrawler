@@ -53,9 +53,11 @@ jobs:
       - name: Fetch Camoufox browser
         run: poetry run python -m camoufox fetch
       - name: Run crawler
+        env:
+          BRIGHTDATA_API_KEY: ${{ secrets.BRIGHTDATA_API_KEY }}
         run: >-
           poetry run python -u -m event_crawler.main
-          --crawler-filter 'oldtimernaptar|autosnaptar|youngtimersclub|automagazin|programturizmus|tuningevent'
+          --crawler-filter 'oldtimernaptar|autosnaptar|youngtimersclub|automagazin|programturizmus|tuningevent|csajok'
           --output feed/events.json
       - name: Download current Autosesemenyek events
         run: >-
