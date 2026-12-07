@@ -15,7 +15,7 @@ class AutosnaptarDownloader(DownloaderBase):
     id = "autosnaptar"
     url = "https://autosnaptar.hu/site/search"
 
-    async def download(self) -> bytes:
+    async def download_content(self) -> bytes:
         today = datetime.today()
 
         req = urllib.request.Request(self.url)

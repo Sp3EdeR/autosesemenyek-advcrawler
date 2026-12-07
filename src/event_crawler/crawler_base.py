@@ -69,11 +69,7 @@ class CrawlerBase(ABC, ParserBase):
         """Extract event data from the current page and return it as a list of dicts."""
         raise NotImplementedError
 
-    def finalize_result(self, aggregate: ParserBase.Result) -> ParserBase.Result:
-        """Finalize aggregate data before returning it from crawl()."""
-        return aggregate
-
-    async def crawl(self, page: Page) -> ParserBase.Result:
+    async def crawl(self, page: Page, *, future_only: bool = False) -> ParserBase.Result:
         """Run the full crawl loop: load, extract, paginate, and aggregate."""
         print(f"[{self.id}] Navigating to {type(self).url}...")
         await page.goto(type(self).url, wait_until="commit", timeout=CONTENT_TIMEOUT_MS)
@@ -103,7 +99,7 @@ class CrawlerBase(ABC, ParserBase):
             page_number += 1
             print(f"[{self.id}] Loaded page {page_number}.")
 
-        return self.finalize_result(aggregate)
+        return self.finalize_result(aggregate, future_only=future_only)
 
     async def _get_calendar_signature(self, page: Page) -> str:
         """Build a stable signature hash from crawler-specific selector content."""

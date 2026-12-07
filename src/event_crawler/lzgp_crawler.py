@@ -181,6 +181,8 @@ class LzgpCrawler(SinglePageCrawlerBase):
             if len(row) < 4:
                 continue
 
+            round = row[0]["text"]
+
             # Track length always sits at row[3]
             m = self._LENGTH_RE.search(row[3]["text"])
             if not m:
@@ -221,7 +223,8 @@ class LzgpCrawler(SinglePageCrawlerBase):
 
             events.append({
                 "lzgp": {
-                    "date": event_date,
+                    "summary": f"LZGP Futam {round}",
+                    "dtstart": event_date,
                     "description": description,
                     "location": self._LOCATION,
                 }

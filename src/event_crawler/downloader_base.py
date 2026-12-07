@@ -24,8 +24,16 @@ class DownloaderBase(ABC, ParserBase):
             super().__init__(*args)
             self.is_recoverable = is_recoverable
 
-    async def download(self) -> bytes:
-        """Download the resource at the subclass's URL, and return its content as bytes."""
+    async def download(self, *, future_only: bool = False) -> ParserBase.Result:
+        """Download, extract, and finalize event rows."""
+        content_bin = await self.download_content()
+        content = self.decode_content(content_bin)
+        print(f"[{self.id}] Extracting data...")
+        result = await self.extract_data(content)
+        return self.finalize_result(result, future_only=future_only)
+
+    async def download_content(self) -> bytes:
+        """Download the raw resource at the subclass's URL."""
         return await asyncio.to_thread(lambda: self.fetch_with_error_handling(type(self).url))
     
     def fetch_with_error_handling(self, req: str | urllib.request.Request) -> bytes:

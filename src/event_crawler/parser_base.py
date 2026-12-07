@@ -6,6 +6,7 @@ from datetime import date
 from typing import Annotated, Any, ClassVar, TypeVar
 
 from utilities import normalize_text_for_match
+from utilities.time import is_event_in_future
 
 HUNGARIAN_MONTHS = {
     "januar": 1,
@@ -58,6 +59,22 @@ class ParserBase:
         if cls.id in cls._registry:
             raise ValueError(f"Duplicate 'id' registered: {cls.id}")
         cls._registry[cls.id] = cls
+
+    def finalize_result(self, aggregate: Result, *, future_only: bool = False) -> Result:
+        """Optionally filter out past events."""
+        def keep_row(row: ParserBase.Row) -> bool:
+            if not row:
+                return False
+
+            event = next(iter(row.values()))
+            if isinstance(event, dict):
+                is_future = is_event_in_future(event.get("dtstart"), event.get("dtend"))
+            else:
+                # Euroring/M-Ring; where data is a date only.
+                is_future = is_event_in_future(event)
+            return is_future is not False
+
+        return [row for row in aggregate if keep_row(row)] if future_only else aggregate
 
     @staticmethod
     def _extract_iso_date_from_caption(caption: str, day: int) -> str | None:

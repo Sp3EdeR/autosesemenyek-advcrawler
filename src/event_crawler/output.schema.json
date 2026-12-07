@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Event crawler output",
+  "description": "The crawler CLI output. Each row has one source-prefixed key; no source is required.",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "minProperties": 1,
+    "maxProperties": 1,
+    "properties": {
+      "automagazin_event": { "$ref": "#/$defs/feedEvent" },
+      "autosnaptar_event": { "$ref": "#/$defs/feedEvent" },
+      "csajok_event": { "$ref": "#/$defs/feedEvent" },
+      "lzgp_lzgp": { "$ref": "#/$defs/feedEvent" },
+      "oldtimernaptar_event": { "$ref": "#/$defs/feedEvent" },
+      "programturizmus_event": { "$ref": "#/$defs/feedEvent" },
+      "sodiwseries_event": { "$ref": "#/$defs/feedEvent" },
+      "tuningevent_event": { "$ref": "#/$defs/feedEvent" },
+      "youngtimersclub_event": { "$ref": "#/$defs/feedEvent" },
+
+      "google_evt": { "$ref": "#/$defs/googleEvent" },
+
+      "euroring_trackday": { "$ref": "#/$defs/eventTime" },
+      "euroring_motor_trackday": { "$ref": "#/$defs/eventTime" },
+      "euroring_trackangel_trackday": { "$ref": "#/$defs/eventTime" },
+      "m-ring_trackday": { "$ref": "#/$defs/eventTime" },
+      "m-ring_motor_trackday": { "$ref": "#/$defs/eventTime" },
+      "m-ring_race": { "$ref": "#/$defs/eventTime" }
+    },
+    "patternProperties": {
+      "^autosesemenyek_[0-9A-Fa-f]+$": { "$ref": "#/$defs/feedEvent" }
+    },
+    "additionalProperties": false
+  },
+  "$defs": {
+    "eventTime": {
+      "type": "string",
+      "description": "ISO 8601 calendar date with optional time and offset. A date-only end is inclusive.",
+      "pattern": "^\\d{4}-\\d{1,2}-\\d{1,2}(?:[Tt ]\\d{1,6}(?::\\d{1,2}){0,2}(?:[.,]\\d+)?(?:[Zz]|[+-]\\d{1,4}(?::\\d{1,2})?)?)?$"
+    },
+    "feedEvent": {
+      "type": "object",
+      "required": ["summary", "dtstart"],
+      "properties": {
+        "summary": { "type": "string" },
+        "dtstart": { "$ref": "#/$defs/eventTime" },
+        "dtend": { "$ref": "#/$defs/eventTime" },
+        "location": { "type": "string" },
+        "geo": { "type": "string" },
+        "url": { "type": "string" },
+        "description": { "type": "string" },
+        "categories": {
+          "type": "string",
+          "description": "Comma-separated category names."
+        }
+      },
+      "additionalProperties": false
+    },
+    "googleEvent": {
+      "type": "object",
+      "required": ["url"],
+      "properties": {
+        "url": { "type": "string" },
+        "dtstart": { "$ref": "#/$defs/eventTime" },
+        "summary": { "type": "string" },
+        "location": { "type": "string" },
+        "description": { "type": "string" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

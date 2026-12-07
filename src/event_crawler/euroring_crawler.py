@@ -45,8 +45,10 @@ class EuroringCrawler(CrawlerBase):
         ).count() > 0
         return not event_markers
 
-    def finalize_result(self, aggregate: ParserBase.Result) -> ParserBase.Result:
-        return self._dedupe(aggregate)
+    def finalize_result(
+        self, aggregate: ParserBase.Result, *, future_only: bool = False
+    ) -> ParserBase.Result:
+        return super().finalize_result(self._dedupe(aggregate), future_only=future_only)
 
     async def extract_page_data(self, page: Page) -> ParserBase.Result:
         """Parse JSON-LD event entries and map them to known Euroring categories."""

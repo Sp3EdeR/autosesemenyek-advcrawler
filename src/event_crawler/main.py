@@ -16,6 +16,7 @@ from typing import Annotated, Any, ClassVar, cast
 
 from camoufox.async_api import AsyncCamoufox
 from camoufox.geolocation import geoip_allowed, get_geolocation
+from jsonschema import Draft202012Validator, ValidationError
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
@@ -88,11 +89,13 @@ class CrawlOrchestrator:
         jobs: int = 4,
         headless: bool = True,
         geoip: str | None = None,
+        future_only: bool = False,
     ) -> None:
         self._crawler_filter = re.compile(crawler_filter or ".*")
         self._jobs = jobs
         self._headless = headless
         self._geoip = geoip
+        self._future_only = future_only
         self._context_options: dict[str, Any] = {}
         if geoip:
             geoip_allowed()
@@ -115,7 +118,7 @@ class CrawlOrchestrator:
                 page = await context.new_page()
 
                 print(f"[{id}] Starting crawl, attempt {i}/{CRAWL_RETRIES}...")
-                result = await crawler.crawl(page)
+                result = await crawler.crawl(page, future_only=self._future_only)
                 print(f"[{id}] Finished crawl, found {len(result)} items.")
                 return id, result
             except Exception as exc:
@@ -151,15 +154,9 @@ class CrawlOrchestrator:
     async def _run_single_downloader(self, id: str) -> tuple[str, ParserBase.Result]:
         print(f"[{id}] Starting downloader...")
         downloader = self._downloaders[id]
-        content_bin: bytes = b""
         for i in range(1, CRAWL_RETRIES + 1):
             try:
-                content_bin = await downloader.download()
-
-                content = downloader.decode_content(content_bin)
-                print(f"[{id}] Extracting data...")
-                result = await downloader.extract_data(content)
-                return id, result
+                return id, await downloader.download(future_only=self._future_only)
             except Exception as exc:
                 print(
                     f"[{id}] Download attempt {i}/{CRAWL_RETRIES} failed: "
@@ -260,6 +257,18 @@ class CrawlOrchestrator:
                 payload.append(prefixed_row)
 
         payload.sort(key=lambda r: json.dumps(r, sort_keys=True, ensure_ascii=False, default=str))
+
+        # Validate output against JSON schema
+        schema_path = Path(__file__).with_name("output.schema.json")
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+        try:
+            Draft202012Validator(schema).validate(payload)
+        except ValidationError as error:
+            print(
+                f"\x1b[33mWARNING: Invalid crawler output at {error.json_path}: "
+                f"{error.message}\x1b[0m",
+                file=sys.stderr,
+            )
         return payload
 
 def main() -> None:
@@ -269,6 +278,11 @@ def main() -> None:
         "--output",
         default="crawled.json",
         help="File path for output JSON (default: crawled.json).",
+    )
+    parser.add_argument(
+        "--future-only",
+        action="store_true",
+        help="Exclude past events, keeping ongoing and undated events.",
     )
     parser.add_argument(
         "--crawler-filter",
@@ -330,6 +344,7 @@ def main() -> None:
         jobs=args.jobs,
         headless=args.headless,
         geoip=args.geoip,
+        future_only=args.future_only,
     )
 
     result = asyncio.run(orchestrator.run())

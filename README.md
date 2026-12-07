@@ -30,7 +30,13 @@ Run the crawler:
 poetry run crawl
 ```
 
-By default, the output is generated at `$CWD/crawled.json`.
+By default, the output is generated at `$CWD/crawled.json`. The output is
+validated against the [crawler output schema](src/event_crawler/output.schema.json).
+Invalid output produces a yellow `WARNING:` on standard error but is still written.
+
+Use `poetry run crawl --future-only` to exclude past events while keeping ongoing and undated
+events. The cutoff is fixed at startup, and date-only events last through the end of their day
+in Europe/Budapest.
 
 For more information about available command-line options, run:
 
