@@ -17,7 +17,7 @@ class CsajokDownloader(DownloaderBase):
     # Details: https://brightdata.com/cp/data_collector?collector_id=c_mxc0ij6n13j0u1nwd4
     collector_id = "c_mxc0ij6n13j0u1nwd4"
 
-    async def download(self) -> bytes:
+    async def download_content(self) -> bytes:
         return await asyncio.to_thread(self._fetch_events)
 
     @staticmethod

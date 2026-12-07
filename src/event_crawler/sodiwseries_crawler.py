@@ -117,7 +117,9 @@ class SodiWSeriesCrawler(CrawlerBase):
 
         return page_rows
 
-    def finalize_result(self, aggregate: ParserBase.Result) -> ParserBase.Result:
+    def finalize_result(
+        self, aggregate: ParserBase.Result, *, future_only: bool = False
+    ) -> ParserBase.Result:
         def make_description(evt_data, label, prefix="<p>", postfix="</p>"):
             desc = ""
             if "url" in evt_data:
@@ -162,7 +164,7 @@ class SodiWSeriesCrawler(CrawlerBase):
             event_data["description"] += f"\n<p>Forrás: <a href=\"{self.url}\">{self.url}</a></p>"
 
             result.append({"event": event_data})
-        return result
+        return super().finalize_result(result, future_only=future_only)
 
     async def _solve_recaptcha_if_present(self, page: Page) -> bool:
         if await page.locator(self.recaptcha_form_selector).count() == 0:

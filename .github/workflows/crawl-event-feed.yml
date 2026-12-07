@@ -57,6 +57,7 @@ jobs:
           BRIGHTDATA_API_KEY: ${{ secrets.BRIGHTDATA_API_KEY }}
         run: >-
           poetry run python -u -m event_crawler.main
+          --future-only
           --crawler-filter 'oldtimernaptar|autosnaptar|youngtimersclub|automagazin|programturizmus|tuningevent|csajok'
           --output feed/events.json
       - name: Download current Autosesemenyek events
@@ -84,6 +85,7 @@ jobs:
       - name: Download Google events
         run: >-
           poetry run python -u -m event_crawler.main
+          --future-only
           --crawler-filter '^google$'
           --output feed/google_events.json
       - name: Run Google Event URL Filter
