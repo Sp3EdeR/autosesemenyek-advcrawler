@@ -12,6 +12,7 @@
       "autosnaptar_event": { "$ref": "#/$defs/feedEvent" },
       "csajok_event": { "$ref": "#/$defs/feedEvent" },
       "lzgp_lzgp": { "$ref": "#/$defs/feedEvent" },
+      "motorrevu_event": { "$ref": "#/$defs/feedEvent" },
       "oldtimernaptar_event": { "$ref": "#/$defs/feedEvent" },
       "programturizmus_event": { "$ref": "#/$defs/feedEvent" },
       "sodiwseries_event": { "$ref": "#/$defs/feedEvent" },
