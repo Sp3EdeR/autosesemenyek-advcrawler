@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import re
 from datetime import date, datetime, timedelta
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -16,6 +17,11 @@ class CsajokDownloader(DownloaderBase):
     url = "https://api.brightdata.com/dca/crawl"
     # Details: https://brightdata.com/cp/data_collector?collector_id=c_mxc0ij6n13j0u1nwd4
     collector_id = "c_mxc0ij6n13j0u1nwd4"
+    # Whitelist filters for events to keep
+    filters = [
+        ("summary", r"^(?!citadella motoros találkozó$)"),
+        ("location", r"^(?!világ\s*,)[\s\S]*(?:\s*,\s*|magyarország)$"),
+    ]
 
     async def download_content(self) -> bytes:
         return await asyncio.to_thread(self._fetch_events)
@@ -76,7 +82,13 @@ class CsajokDownloader(DownloaderBase):
                         event[field] = value
                 if categories := item.get("categories"):
                     event["categories"] = ", ".join(categories)
-                rows.append({"event": event})
+
+                # Apply filters
+                if all(
+                    re.search(pattern, event.get(field, ""), re.IGNORECASE)
+                    for field, pattern in self.filters
+                ):
+                    rows.append({"event": event})
 
         return rows
 
