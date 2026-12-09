@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from abc import abstractmethod
 from datetime import date, datetime, timedelta
+from html import unescape
 
 from icalendar import STATUS, Calendar
 
@@ -13,6 +14,8 @@ from event_crawler.parser_base import ParserBase
 class ICalDownloaderBase(DownloaderBase):
     """Parse upcoming events from an iCalendar feed."""
 
+    _html_break = re.compile(r"<(?:br\b[^>]*|/(?:div|p)\s*)>", re.IGNORECASE)
+    _html_tag = re.compile(r"</?[a-zA-Z][^>]*>")
     _facebook_event_url = re.compile(
         r"\s*(?:Esem\u00e9ny\s*:\s*)?(?:(?:https://(?:www\.)?facebook\.com)?"
         r"\/?events\/(?:s\/[^\/]*\/)?|fb:\/\/event\/)(\d{8,})[^\\\"\n]*\s*",
@@ -56,6 +59,10 @@ class ICalDownloaderBase(DownloaderBase):
     def process_event(self, event: dict[str, str]) -> bool:
         """Apply feed-specific processing and return whether to keep the event."""
         raise NotImplementedError
+
+    @classmethod
+    def _description_to_text(cls, description: str) -> str:
+        return unescape(cls._html_tag.sub("", cls._html_break.sub("\n", description)))
 
     @classmethod
     def _extract_facebook_url(cls, event: dict[str, str]) -> None:

@@ -58,7 +58,7 @@ jobs:
         run: >-
           poetry run python -u -m event_crawler.main
           --future-only
-          --crawler-filter 'oldtimernaptar|autosnaptar|youngtimersclub|automagazin|programturizmus|tuningevent|csajok|usacars'
+          --crawler-filter 'oldtimernaptar|autosnaptar|youngtimersclub|automagazin|programturizmus|tuningevent|csajok|usacars|v8team'
           --output feed/events.json
       - name: Download current Autosesemenyek events
         run: >-
