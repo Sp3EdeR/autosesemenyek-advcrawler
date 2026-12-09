@@ -17,6 +17,8 @@
       "sodiwseries_event": { "$ref": "#/$defs/feedEvent" },
       "tuningevent_event": { "$ref": "#/$defs/feedEvent" },
       "usacars_event": { "$ref": "#/$defs/feedEvent" },
+      "v8team_event": { "$ref": "#/$defs/feedEvent" },
+      "v8team_allus_event": { "$ref": "#/$defs/feedEvent" },
       "youngtimersclub_event": { "$ref": "#/$defs/feedEvent" },
 
       "google_evt": { "$ref": "#/$defs/googleEvent" },
