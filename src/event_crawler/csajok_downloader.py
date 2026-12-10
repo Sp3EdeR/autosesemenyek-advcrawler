@@ -1,13 +1,13 @@
 import asyncio
 import json
 import os
-import re
 from datetime import date, datetime, timedelta
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
 from event_crawler.downloader_base import DownloaderBase, ParserBase
+from utilities.event_filter import event_passes_filters
 
 # NOTE: This downloader uses Bright Data's DCA API to fetch events from Csajok a Motoron calendar.
 class CsajokDownloader(DownloaderBase):
@@ -83,11 +83,7 @@ class CsajokDownloader(DownloaderBase):
                 if categories := item.get("categories"):
                     event["categories"] = ", ".join(categories)
 
-                # Apply filters
-                if all(
-                    re.search(pattern, event.get(field, ""), re.IGNORECASE)
-                    for field, pattern in self.filters
-                ):
+                if event_passes_filters(event, self.filters):
                     rows.append({"event": event})
 
         return rows
