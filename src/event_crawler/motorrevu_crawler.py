@@ -8,6 +8,7 @@ from urllib.parse import urljoin
 from playwright.async_api import Locator, Page
 
 from event_crawler.crawler_base import CONTENT_TIMEOUT_MS, CrawlerBase, ParserBase
+from utilities.event_filter import event_passes_filters
 
 
 _LOCATION_SUFFIX = re.compile(
@@ -76,11 +77,7 @@ class MotorrevuCrawler(CrawlerBase):
                 }
                 if location:
                     event["location"] = location
-                # Apply filters
-                if all(
-                    re.search(pattern, event.get(field, ""), re.IGNORECASE)
-                    for field, pattern in self.filters
-                ):
+                if event_passes_filters(event, self.filters):
                     result.append({"event": event})
         return result
 
