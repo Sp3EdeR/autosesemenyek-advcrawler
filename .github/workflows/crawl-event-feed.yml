@@ -40,18 +40,16 @@ jobs:
           cache: 'poetry'
       - name: Install dependencies
         run: poetry install --no-interaction --extras=dedupe # Cache key must contain extras
-      - name: Resolve latest Camoufox version
-        id: camoufox-version
-        shell: bash
-        run: |
-          echo "version=$(poetry run python -c 'from camoufox.pkgman import CamoufoxFetcher; print(CamoufoxFetcher().verstr)')" >> "$GITHUB_OUTPUT"
-      - name: Cache Camoufox browser
+      # Camoufox anti-fingerprint: WebCodecs H.264 needs the system libavcodec
+      - name: Install FFmpeg libavcodec
+        uses: ./.github/actions/install-libavcodec
+      - name: Cache Camoucat browser
         uses: actions/cache@v4
         with:
-          path: ~/.cache/camoufox
-          key: camoufox-${{ runner.os }}-${{ steps.camoufox-version.outputs.version }}
-      - name: Fetch Camoufox browser
-        run: poetry run python -m camoufox fetch
+          path: ~/.cache/camoucat
+          key: camoucat-${{ runner.os }}-${{ hashFiles('poetry.lock') }}
+      - name: Fetch Camoucat browser
+        run: poetry run camoucat fetch
       - name: Run crawler
         env:
           BRIGHTDATA_API_KEY: ${{ secrets.BRIGHTDATA_API_KEY }}

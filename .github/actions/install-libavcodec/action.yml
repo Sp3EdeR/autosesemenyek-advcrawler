@@ -1,0 +1,32 @@
+name: Install FFmpeg libavcodec
+description: Install and cache the FFmpeg codec runtime for the current Ubuntu release.
+runs:
+  using: composite
+  steps:
+    - name: Resolve libavcodec runtime
+      id: codec
+      shell: bash
+      run: |
+        source /etc/os-release
+        # APT can identify the release's runtime without installing the development package.
+        resolve_package() {
+          LC_ALL=C apt-cache depends libavcodec-dev |
+            awk '$1 == "Depends:" && $2 ~ /^libavcodec[0-9]+(t64)?$/ { print $2 }'
+        }
+
+        if ! package=$(resolve_package) || [[ -z "$package" ]]; then
+          sudo apt-get update
+          package=$(resolve_package)
+        fi
+        if [[ ! "$package" =~ ^libavcodec[0-9]+(t64)?$ ]]; then
+          echo "::error::Could not identify a single libavcodec runtime for $PRETTY_NAME"
+          exit 1
+        fi
+        echo "Using $package on $PRETTY_NAME"
+        echo "package=$package" >> "$GITHUB_OUTPUT"
+        echo "release=$VERSION_ID" >> "$GITHUB_OUTPUT"
+    - name: Install and cache libavcodec
+      uses: awalsh128/cache-apt-pkgs-action@v2.0.0
+      with:
+        packages: ${{ steps.codec.outputs.package }}
+        version: 1-ubuntu-${{ steps.codec.outputs.release }}

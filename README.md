@@ -5,11 +5,11 @@ Crawler project for extracting event data from various sources for the
 
 The crawler uses:
 
-- Camoufox (async API)
+- Camoucat (async API)
 
 ## Requirements
 
-- Python 3.12+
+- Python 3.12-3.14
 - Poetry
 
 ## Setting up and running the crawler
@@ -21,7 +21,7 @@ Create the virtual env and add needed dependencies to it:
 
 ```bash
 poetry install
-poetry run python -m camoufox fetch
+poetry run camoucat fetch
 ```
 
 Run the crawler:

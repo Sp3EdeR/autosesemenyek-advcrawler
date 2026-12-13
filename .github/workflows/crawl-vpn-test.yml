@@ -41,18 +41,13 @@ jobs:
         run: >-
           poetry sync --no-interaction --extras=dedupe
           ${{ inputs.use_nordvpn && '--with=geoip' || '' }}
-      - name: Resolve latest Camoufox version
-        id: camoufox-version
-        shell: bash
-        run: |
-          echo "version=$(poetry run python -c 'from camoufox.pkgman import CamoufoxFetcher; print(CamoufoxFetcher().verstr)')" >> "$GITHUB_OUTPUT"
-      - name: Cache Camoufox browser
+      - name: Cache Camoucat browser
         uses: actions/cache@v4
         with:
-          path: ~/.cache/camoufox
-          key: camoufox-${{ runner.os }}-${{ steps.camoufox-version.outputs.version }}-${{ inputs.use_nordvpn && '-geoip' || '' }}
-      - name: Fetch Camoufox browser
-        run: poetry run python -m camoufox fetch
+          path: ~/.cache/camoucat
+          key: camoucat-${{ runner.os }}-${{ hashFiles('poetry.lock') }}${{ inputs.use_nordvpn && '-geoip' || '' }}
+      - name: Fetch Camoucat browser
+        run: poetry run camoucat fetch
       - name: Connect NordVPN (ES)
         id: vpn
         if: inputs.use_nordvpn

@@ -14,8 +14,8 @@ from ipaddress import ip_address
 from pathlib import Path
 from typing import Annotated, Any, ClassVar, cast
 
-from camoufox.async_api import AsyncCamoufox
-from camoufox.geolocation import geoip_allowed, get_geolocation
+from camoucat import AsyncCamoucat
+from camoucore.geolocation import geoip_allowed, get_geolocation
 from jsonschema import Draft202012Validator, ValidationError
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
@@ -193,14 +193,14 @@ class CrawlOrchestrator:
                     results.append(await self._run_single_downloader(id))
             for crawler in selected_crawlers:
                 print(f"[{crawler.id}] Spawning browser instance...")
-                async with AsyncCamoufox(
+                async with AsyncCamoucat(
                     **crawler.build_camoufox_launch_options(),
                     headless=self._headless,
                     geoip=self._geoip,
                 ) as browser:
                     results.append(await self._run_single_crawler(browser, crawler))
         else:
-            # WARN: Camoufox is not reentrant. Multiple browser instances must be created to run
+            # WARN: Camoucat is not reentrant. Multiple browser instances must be created to run
             # crawlers concurrently. Do not try to share a single browser instance with multiple
             # pages, as it will lead to sporadic problems.
             semaphore = asyncio.Semaphore(self._jobs)
@@ -209,14 +209,14 @@ class CrawlOrchestrator:
                 async with semaphore:
                     try:
                         print(f"[{crawler.id}] Spawning browser instance...")
-                        browser_cm = AsyncCamoufox(
+                        browser_cm = AsyncCamoucat(
                             **crawler.build_camoufox_launch_options(),
                             headless=self._headless,
                             geoip=self._geoip,
                         )
                         browser = await browser_cm.__aenter__()
                         result = await self._run_single_crawler(browser, crawler)
-                        # Don't try to clean Camoufox up on error, just kill the process.
+                        # Don't try to clean Camoucat up on error, just kill the process.
                         await browser_cm.__aexit__(None, None, None)
                         print(f"[{crawler.id}] Finished successfully.")
                         return result
@@ -321,14 +321,14 @@ def main() -> None:
         "--headless",
         type=parse_bool,
         default=True,
-        help="Run Camoufox headless. Accepts true/false. (default: true).",
+        help="Run Camoucat headless. Accepts true/false. (default: true).",
     )
     def parse_geoip(value: str) -> str:
         return str(ip_address(value))
     parser.add_argument(
         "--geoip",
         type=parse_geoip,
-        help="Public exit IP for Camoufox GeoIP spoofing without a proxy. "
+        help="Public exit IP for Camoucat GeoIP spoofing without a proxy. "
              "Requires poetry install --with geoip.",
     )
     args = parser.parse_args()

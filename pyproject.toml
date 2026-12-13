@@ -1,7 +1,7 @@
 [tool.poetry]
 name = "autosesemenyek-advcrawler"
 version = "0.1.0"
-description = "Calendar crawler for M-Ring and Euroring pages using Camoufox"
+description = "Calendar crawler for M-Ring and Euroring pages using Camoucat"
 authors = ["Speeder <speeder@example.com>"]
 readme = "README.md"
 packages = [
@@ -15,8 +15,8 @@ packages = [
 ]
 
 [tool.poetry.dependencies]
-python = "^3.12"
-camoufox = "^0.5.6"
+python = ">=3.12,<3.15"
+camoucat = "^0.5.10"
 icalendar = "^7.0.3"
 jsonschema = "^4.23.0"
 lingua-language-detector = "^2.2.0"
@@ -41,7 +41,7 @@ ruff = "^0.16.9"
 optional = true
 
 [tool.poetry.group.geoip.dependencies]
-camoufox = { version = "^0.5.6", extras = ["geoip"] }
+camoucat = { version = "^0.5.10", extras = ["geoip"] }
 
 [tool.poetry.scripts]
 crawl = "event_crawler.main:main"
