@@ -5,17 +5,20 @@ Crawler project for extracting event data from various sources for the
 
 The crawler uses:
 
-- Camoucat (async API)
+- [Camoucat](https://github.com/daijro/camoufox) for fetching pages
+- [dedupe](https://github.com/dedupeio/dedupe) for clustering duplicate events
+- [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) for reading text from calendar images
 
-## Requirements
+## Getting started
+
+### Requirements
 
 - Python 3.12-3.14
 - Poetry
 
-## Setting up and running the crawler
+### Installing the crawler
 
-If you want to develop or debug this project, it is recommended to follow the directions below, in
-the [Developing and debugging section](#developing-and-debugging).
+If you want to develop or debug this project, see the [Development](#development) section.
 
 Create the virtual env and add needed dependencies to it:
 
@@ -24,11 +27,23 @@ poetry install
 poetry run camoucat fetch
 ```
 
+## Crawler
+
+### Running the crawler
+
 Run the crawler:
 
 ```bash
 poetry run crawl
 ```
+
+For more information about available command-line options, run:
+
+```bash
+poetry run crawl --help
+```
+
+### Output and filters
 
 By default, the output is generated at `$CWD/crawled.json`. The output is
 validated against the [crawler output schema](src/event_crawler/output.schema.json).
@@ -38,13 +53,9 @@ Use `poetry run crawl --future-only` to exclude past events while keeping ongoin
 events. The cutoff is fixed at startup, and date-only events last through the end of their day
 in Europe/Budapest.
 
-For more information about available command-line options, run:
+## Deduper
 
-```bash
-poetry run crawl --help
-```
-
-## Setting up and running the deduper
+### Installing dedupe
 
 Install dedupe into the environment:
 
@@ -59,6 +70,8 @@ call "<Visual Studio dir>\VC\Auxiliary\Build\vcvarsall.bat" x64
 set DISTUTILS_USE_SDK=1
 poetry install -E dedupe
 ```
+
+### Running deduplication
 
 Run deduplication:
 
@@ -83,11 +96,33 @@ poetry run dedup-filter crawled/deduplicated_events.json crawled/new_events.json
 The filter reads the first file and writes the remaining events to the second file. It prints the
 input and output event counts.
 
-## Importing Facebook events manually
+The filter reads the first file and writes the remaining events to the second file. It prints the
+input and output event counts.
+
+### Training the deduper
+
+For the training process, manual pairing, and retraining options, see
+[dedupe/README.md](dedupe/README.md). To start an interactive training session:
+
+```bash
+poetry run event-clusterizer train
+```
+
+## OCR
+
+### Installing the OCR extra
+
+The LZGP crawler reads its calendar image with PaddleOCR. Install the `ocr` extra to enable it:
+
+```bash
+poetry install -E ocr
+```
+
+## Manual Facebook event import
 
 In GitHub Actions, open **Manual Event Feed**, choose **Run workflow**, and paste Facebook event URLs into the text field. Check the extraction step log for skipped links.
 
-## Developing and debugging
+## Development
 
 First, set the created virtual environment's location to be within the project folder with the
 following command. Run this command inside the `autosesemenyek-advcrawler` directory.
@@ -97,8 +132,9 @@ poetry config virtualenvs.in-project true --local
 ```
 
 After this, you can install Poetry using the process defined in the
-[Setting up and running the crawler](#setting-up-and-running-the-crawler). There is no need to run
-the crawler.
+[Installing the crawler](#installing-the-crawler) section. There is no need to run the crawler.
+
+### Debugging in VS Code
 
 Use the following Visual Studio Code launch configuration if you use this IDE, or convert this
 launch configuration to your favourite IDE's configuration. This configuration creates its output
@@ -129,18 +165,27 @@ under the `crawled` subdirectory.
 }
 ```
 
-### Training the deduper
+## GitHub automation
 
-For the training process, manual pairing, and retraining options, see
-[dedupe/README.md](dedupe/README.md). To start an interactive training session:
+### Triggers
 
-```bash
-poetry run event-clusterizer train
-```
+The **Crawl Calendars** and **Crawl Event Feed** workflows have no schedule. They start on
+`workflow_dispatch`: from the Actions tab, or from the Google Apps Script in the [gas/](gas/)
+folder. The **Update Dashboard** workflow runs after each successful **Crawl Event Feed** run.
 
-## Project outputs
+### Starting the crawls from Google Apps Script
+
+GitHub's cron-started runs can wait a long time in the queue, so the Google Apps Script is the
+primary trigger. It dispatches the workflows through a GitHub App. See
+[gas/README.md](gas/README.md) for setup and maintenance.
+
+### Project outputs
 
 This project has an automatic GitHub actions job set up to run crawling jobs regularly. See the
 latest data here:
 
-* https://raw.githubusercontent.com/Sp3EdeR/autosesemenyek-advcrawler/refs/heads/crawled/events.json
+https://raw.githubusercontent.com/Sp3EdeR/autosesemenyek-advcrawler/refs/heads/crawled/events.json
+
+There is also a GitHub project to register and manage events that await being added to the calendar. These events are crawled from many different sources on the web. See it here:
+
+https://github.com/users/Sp3EdeR/projects/1

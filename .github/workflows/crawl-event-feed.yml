@@ -1,16 +1,14 @@
 name: Crawl Event Feed
 
 on:
-  schedule:
-    # Last job in sequence, attempts to succeed GAS HTML script (5-6CET)
-    # The "Download current Autosesemenyek events" step reuses the GAS script results
-    # NOTE: GitHub actions delay is usually 2-3.5h
-    - cron: "35 4 * * *" # 4:35 daily
-      timezone: "Europe/Budapest"
   workflow_dispatch:     # Manual execution
 
 permissions:
   contents: write
+
+concurrency:
+  group: crawl-event-feed
+  cancel-in-progress: false
 
 env:
   POETRY_VERSION: "2.3.4"
