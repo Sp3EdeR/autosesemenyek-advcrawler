@@ -1,6 +1,7 @@
 const { test, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { dateOnly, eventId, markdown, loadEvents, createClient, sync } = require('./index');
+const { dateOnly, eventId, markdown, loadEvents, fetchCalendarSummaries, createClient, sync } =
+  require('./index');
 
 const now = Date.parse('2026-10-21T12:00:00Z');
 beforeEach(context => context.mock.method(Date, 'now', () => now));
@@ -15,7 +16,7 @@ const divider = '____________________  _____________________  __________________
 function fixture(items = [], options = {}) {
   const calls = [];
   const requests = [];
-  const fields = ['Start', 'End', 'Location', 'ID', 'Status'].map(name => ({
+  const fields = ['Start', 'End', 'Location', 'ID', 'Status', 'Calendar Link'].map(name => ({
     id: name, name, dataType: ['Start', 'End'].includes(name) ? 'DATE'
       : name === 'Status' ? 'SINGLE_SELECT' : 'TEXT',
     options: ['Todo', 'Old', 'Done'].map(value => ({ id: value, name: value })),
@@ -169,6 +170,86 @@ test('creates drafts with Todo, dates and ID but no Assignees', async () => {
   assert.ok(!JSON.stringify(calls).includes('assignee'));
 });
 
+function googleResponse(payload) {
+  const json = JSON.stringify(payload);
+  return new Response(`/*O_o*/\ngoogle.visualization.Query.setResponse(${json});\n`);
+}
+
+test('calendar JSON matches exact summaries only and adds a note to new drafts', async context => {
+  const sheet = 'https://docs.google.com/spreadsheets/d/'
+    + '1ql2OTNJQ-6hbAz59UTB2rVH6Y6Xvm4LM9THtP5Imprw';
+  const exact = 'Car Meet, "Budapest"\nAfterparty';
+  const summaries = [exact, exact.toLowerCase(), `${exact} `, 'Wrong column'];
+  const fetchMock = context.mock.method(globalThis, 'fetch', async () => googleResponse({
+    status: 'ok',
+    table: {
+      cols: [{ label: 'description' }, { label: 'summary' }],
+      rows: [{ c: [{ v: 'Wrong column' }, { v: exact, f: exact.toLowerCase() }] },
+        { c: [{ v: 'Empty summary' }, null] }],
+    },
+  }));
+  const calendar = await fetchCalendarSummaries();
+  assert.deepEqual([...calendar], [exact]);
+  assert.equal(fetchMock.mock.calls[0].arguments[0],
+    `${sheet}/gviz/tq?tqx=out:json;version=0.6&headers=1&sheet=events`);
+  const events = loadEvents(summaries.map((summary, index) =>
+    ({ source: { ...event, summary, location: `Place ${index}` } })), calendar);
+  const { api, calls } = fixture([], { uniqueIds: true });
+  const report = await sync(api, 'owner', 1, events);
+  const [matched, ...unmatched] = calls.filter(call => call.operation === 'Create');
+  const generated = matched.input.body.split(`${divider}\n\n`)[1];
+  assert.ok(generated.startsWith('> [!NOTE]\n> '));
+  assert.match(generated.split('\n\n')[0], /előzetes esemény/);
+  assert.ok(generated.split('\n\n')[0].includes(`](${sheet}/edit)`));
+  assert.ok(unmatched.every(call => !call.input.body.includes('[!NOTE]')));
+  const writes = calls.filter(call => call.input?.fieldId === 'Calendar Link');
+  assert.deepEqual(writes, [{ operation: 'Set', input: {
+    projectId: 'project', itemId: report.events[0].item_id, fieldId: 'Calendar Link',
+    value: { text: '🔗' },
+  } }]);
+});
+
+test('calendar JSON rejects HTTP, query, and schema errors rather than treating them as no matches',
+  async context => {
+    context.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 403 }));
+    await assert.rejects(fetchCalendarSummaries(), /HTTP 403/);
+    globalThis.fetch = async () => googleResponse({
+      status: 'error', errors: [{ message: 'Access denied' }],
+    });
+    await assert.rejects(fetchCalendarSummaries(), /Access denied/);
+    globalThis.fetch = async () => googleResponse({
+      status: 'ok', table: { cols: [{ label: 'description' }], rows: [] },
+    });
+    await assert.rejects(fetchCalendarSummaries(), /missing the summary column/);
+  });
+
+test('calendar match changes refresh existing drafts without touching editable notes', async () => {
+  const [matched] = loadEvents([{ source: event }], new Set([event.summary]));
+  const notes = 'Organizer contacted.  \r\n\r\n';
+  const current = item(prepared.id, 'Done');
+  current.content.title = prepared.summary;
+  current.content.body = notes + prepared.body;
+  current.start = { date: dateOnly(event.dtstart) };
+  current.end = { date: dateOnly(event.dtend) };
+  current.location = { text: event.location };
+  for (const [next, operation] of [[matched, 'Set'], [matched, null], [prepared, 'Clear']]) {
+    const { api, calls, requests } = fixture([current]);
+    await sync(api, 'owner', 1, [next]);
+    const writes = calls.filter(call => call.input);
+    if (!operation) {
+      assert.deepEqual(writes, []);
+      continue;
+    }
+    assert.match(requests.find(call => call.query.includes('query Items')).query,
+      /calendarLink: fieldValueByName\(name: "Calendar Link"\)/);
+    assert.deepEqual(writes.map(call => call.operation), ['Refresh', operation]);
+    assert.equal(writes[0].input.body, notes + next.body);
+    assert.equal(writes[1].input.fieldId, 'Calendar Link');
+    current.content.body = writes[0].input.body;
+    current.calendarLink = writes[1].input.value;
+  }
+});
+
 test('refreshes returning Old, preserves Done, and marks only absent Todo items Old', async () => {
   const done = { ...prepared, id: eventId({ ...event, summary: 'Done event' }) };
   const absent = eventId({ ...event, summary: 'Absent' });
@@ -218,9 +299,12 @@ test('ignores unrelated issues and drafts and fails on missing project fields be
     const { api, calls } = fixture([unrelated, untagged, issue]);
     await sync(api, 'owner', 1, []);
     assert.ok(!calls.some(call => call.input));
-    const missing = fixture([], { missing: 'End' });
-    await assert.rejects(sync(missing.api, 'owner', 1, []), /End with type DATE/);
-    assert.ok(!missing.calls.some(call => call.input));
+    for (const [name, type] of [['End', 'DATE'], ['Calendar Link', 'TEXT']]) {
+      const missing = fixture([], { missing: name });
+      await assert.rejects(sync(missing.api, 'owner', 1, []),
+        new RegExp(`${name} with type ${type}`));
+      assert.ok(!missing.calls.some(call => call.input));
+    }
   });
 
 test('GraphQL transport reports HTTP and GraphQL errors', async context => {

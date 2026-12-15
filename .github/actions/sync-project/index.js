@@ -4,6 +4,32 @@ const { readFile, writeFile, appendFile } = require('node:fs/promises');
 const notesHeader = '<!-- Ide írhatsz saját kommenteket, a vonal fölé. -->\n\n';
 const notesDivider = [20, 21, 19].map(length => '_'.repeat(length)).join('  ');
 const notesBoundary = new RegExp(`^${notesDivider}\\r?$`, 'm');
+const calendarSheet = 'https://docs.google.com/spreadsheets/d/'
+  + '1ql2OTNJQ-6hbAz59UTB2rVH6Y6Xvm4LM9THtP5Imprw';
+const calendarNote = '> [!NOTE]\n> Ehhez a bejegyzéshez már szerepel egy előzetes esemény '
+  + `[a táblázatban](${calendarSheet}/edit).\n\n`;
+const calendarLinkIcon = '🔗';
+
+/** Fetch non-empty summaries as written, preserving case and whitespace for exact matches. */
+async function fetchCalendarSummaries() {
+  // Strip the Google Visualization response wrapper before parsing JSON.
+  const stripGoogleResponse = raw => raw.replace(/^[^\(]*?setResponse\(|\);?\s*$/g, '');
+
+  const response = await fetch(
+    `${calendarSheet}/gviz/tq?tqx=out:json;version=0.6&headers=1&sheet=events`,
+    { signal: AbortSignal.timeout(3000) }
+  );
+  if (!response.ok)
+    throw new Error(`Calendar spreadsheet HTTP ${response.status}`);
+  const { status, table, errors } = JSON.parse(stripGoogleResponse(await response.text()));
+  if (status !== 'ok')
+    throw new Error(`Calendar spreadsheet query failed: ${JSON.stringify(errors ?? status)}`);
+  const summaryColumn = table.cols.findIndex(column => column.label === 'summary');
+  if (summaryColumn < 0)
+    throw new Error('Calendar spreadsheet is missing the summary column.');
+  return new Set(table.rows.map(row => row.c[summaryColumn]?.v)
+    .filter(summary => typeof summary === 'string' && summary.length > 0));
+}
 
 /** Normalize identity text without depending on punctuation, accents or spacing. */
 function normalize(value) {
@@ -84,8 +110,8 @@ function markdown(value = '') {
   ).replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-/** Put source links first, then descriptive text and metadata, including original times. */
-function description(event, id) {
+/** Render the generated calendar note, source links, descriptive text and metadata. */
+function description(event, id, hasCalendarLink) {
   const links = `${event.url || ''}\n${event.urls || ''}`;
   const urls = [...new Set(links.match(/https?:\/\/[^\s<>"']+/g) || [])];
   const sections = urls.map(url => linkTarget(url)).filter(Boolean).map(url => `- <${url}>`);
@@ -99,11 +125,12 @@ function description(event, id) {
     if (value)
       sections.push(`**${label}:** ${markdown(value)}\n`);
   sections.push(`<!-- sync-project:${id} -->`);
-  return `${notesHeader}${notesDivider}\n\n${sections.join('\n').trim()}`;
+  const note = hasCalendarLink ? calendarNote : '';
+  return `${notesHeader}${notesDivider}\n\n${note}${sections.join('\n').trim()}`;
 }
 
 /** Validate the complete snapshot before performing any project mutations. */
-function loadEvents(raw) {
+function loadEvents(raw, calendarSummaries = new Set()) {
   if (!Array.isArray(raw))
     throw new Error('Events JSON must contain an array.');
   return raw.flatMap(group => Object.entries(group).map(([src_id, payload]) => {
@@ -117,11 +144,13 @@ function loadEvents(raw) {
         (!google || !missingStart) && !dateOnly(event.dtstart))
       throw new Error(`Event ${src_id} requires a title and valid start date.`);
     const id = eventId(event);
+    const hasCalendarLink = !missingSummary && calendarSummaries.has(event.summary);
     return {
       ...event,
       summary: missingSummary ? 'Untitled Google event' : event.summary,
       id,
-      body: description(event, id)
+      hasCalendarLink,
+      body: description(event, id, hasCalendarLink)
     };
   }));
 }
@@ -162,7 +191,7 @@ async function pages(api, query, variables, connection) {
 function validateFields(fields) {
   const result = {};
   for (const [name, type] of Object.entries({ Start: 'DATE', End: 'DATE', Location: 'TEXT',
-    ID: 'TEXT', Status: 'SINGLE_SELECT' })) {
+    ID: 'TEXT', 'Calendar Link': 'TEXT', Status: 'SINGLE_SELECT' })) {
     const field = fields.find(value => value.name === name);
     if (field?.dataType !== type)
       throw new Error(`Project needs ${name} with type ${type}.`);
@@ -317,6 +346,9 @@ async function sync(api, owner, number, events) {
             location: fieldValueByName(name: "Location") {
               ... on ProjectV2ItemFieldTextValue { text }
             }
+            calendarLink: fieldValueByName(name: "Calendar Link") {
+              ... on ProjectV2ItemFieldTextValue { text }
+            }
             status: fieldValueByName(name: "Status") {
               ... on ProjectV2ItemFieldSingleSelectValue { name }
             }
@@ -406,6 +438,9 @@ async function sync(api, owner, number, events) {
     const location = event.location || null;
     if ((item.location?.text || null) !== location)
       mutations.setField(item.id, 'Location', location ? { text: location } : null);
+    const calendarLink = event.hasCalendarLink ? calendarLinkIcon : null;
+    if ((item.calendarLink?.text || null) !== calendarLink)
+      mutations.setField(item.id, 'Calendar Link', calendarLink ? { text: calendarLink } : null);
 
     // Create a report file
     const oldStatus = item?.status?.name ?? null;
@@ -449,7 +484,8 @@ async function main() {
   const number = Number(input('project_number'));
   if (!Number.isSafeInteger(number) || number < 1)
     throw new Error('Invalid project number.');
-  const events = loadEvents(JSON.parse(await readFile(input('events_file'), 'utf8')));
+  const raw = JSON.parse(await readFile(input('events_file'), 'utf8'));
+  const events = loadEvents(raw, await fetchCalendarSummaries());
   const report = await sync(client, input('project_owner'), number, events);
   const reportFile = input('report_file');
   await writeFile(reportFile, JSON.stringify(report, null, 2), 'utf8');
@@ -457,7 +493,7 @@ async function main() {
 }
 
 module.exports = { normalize, dateOnly, eventId, markdown, description, loadEvents,
-  createClient, validateFields, MutationBuilder, sync };
+  fetchCalendarSummaries, createClient, validateFields, MutationBuilder, sync };
 if (require.main === module) main().catch(error => {
   console.error(error);
   process.exitCode = 1;
