@@ -33,7 +33,7 @@ function fixture(items = [], options = {}) {
         calls.push({ operation: operations[field], input: variables[variable] });
         const id = options.uniqueIds ? `created-${calls.length}` : 'created';
         result[alias] = field === 'addProjectV2DraftIssue'
-          ? { projectItem: { id } } : {};
+          ? { projectItem: { id, fullDatabaseId: String(1000 + Number(variable.slice(5))) } } : {};
       }
       return result;
     }
@@ -60,7 +60,7 @@ function fixture(items = [], options = {}) {
 }
 
 function item(id, status, suffix = status) {
-  return { id: suffix, eventId: { text: id }, status: { name: status },
+  return { id: suffix, fullDatabaseId: '2000', eventId: { text: id }, status: { name: status },
     content: { __typename: 'DraftIssue', id: `draft-${suffix}`, body: '' } };
 }
 
@@ -147,10 +147,13 @@ test('syncs incomplete Google drafts without writing null dates and clears stale
 });
 
 test('creates drafts with Todo, dates and ID but no Assignees', async () => {
-  const { api, calls } = fixture();
+  const { api, calls, requests } = fixture();
   const report = await sync(api, 'owner', 1, [prepared]);
+  assert.match(requests.find(({ query }) => query.includes('addProjectV2DraftIssue')).query,
+    /projectItem \{ id fullDatabaseId \}/);
   assert.deepEqual(report, { events: [{ event_id: prepared.id, item_id: 'created',
-      summary: event.summary, start: event.dtstart, end: '2026-10-20', location: 'Budapest',
+      item_database_id: '1000', summary: event.summary, start: event.dtstart,
+      end: '2026-10-20', location: 'Budapest',
       is_new: true, old_status: null, new_status: 'Todo' }] });
   const created = calls.find(call => call.operation === 'Create');
   assert.equal(created.input.title, event.summary);

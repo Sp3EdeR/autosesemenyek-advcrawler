@@ -23,8 +23,13 @@ function render(report, template, owner, number) {
     new_count: events.length,
     event_titles: events.map(event => {
       const date = event.start ? `${event.start.slice(0, 10)} - ` : '';
-      const label = escapeHtml(`${date}${event.summary}`);
-      return `<li style="margin:0 0 14px;overflow-wrap:anywhere;">${label}</li>`;
+      const id = event.item_database_id;
+      if (!/^\d+$/.test(String(id)) ||
+          (typeof id !== 'string' && !Number.isSafeInteger(id)))
+        throw new Error(`Missing or invalid project item database ID for ${event.summary}.`);
+      const itemUrl = escapeHtml(`${url}?pane=issue&itemId=${id}`);
+      const link = `<a href="${itemUrl}">${escapeHtml(event.summary)}</a>`;
+      return `<li style="margin:0 0 14px;overflow-wrap:anywhere;">${escapeHtml(date)}${link}</li>`;
     }).join('\n')
   };
   return template.replace(

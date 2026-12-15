@@ -213,7 +213,7 @@ class MutationBuilder {
     this.#prepare(
       'AddProjectV2DraftIssueInput!',
       'addProjectV2DraftIssue',
-      'projectItem { id }',
+      'projectItem { id fullDatabaseId }',
       { projectId: this.project, title: event.summary, body: event.body }
     );
   }
@@ -309,7 +309,7 @@ async function sync(api, owner, number, events) {
       node(id: $project) { ... on ProjectV2 {
         items(first: 100, after: $cursor) {
           nodes {
-            id isArchived
+            id fullDatabaseId isArchived
             content { __typename ... on DraftIssue { id title body } }
             eventId: fieldValueByName(name: "ID") { ... on ProjectV2ItemFieldTextValue { text } }
             start: fieldValueByName(name: "Start") { ... on ProjectV2ItemFieldDateValue { date } }
@@ -413,6 +413,7 @@ async function sync(api, owner, number, events) {
     report.events.push({
       event_id: event.id,
       item_id: item.id,
+      item_database_id: item.fullDatabaseId,
       summary: event.summary,
       start: event.dtstart,
       end: dateOnly(event.dtend),
