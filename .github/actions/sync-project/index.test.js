@@ -9,6 +9,7 @@ const event = { summary: 'Car Meet', dtstart: '2026-10-19T00:30:00+02:00',
   dtend: '2026-10-20T18:00:00+02:00', location: 'Budapest',
   url: 'https://example.com/event', description: '<b>Welcome</b>', geo: '47.5;19.0' };
 const prepared = loadEvents([{ source: event }])[0];
+const divider = '____________________  _____________________  ___________________';
 
 /** Mock the project API at its operation boundary and retain every mutation. */
 function fixture(items = [], options = {}) {
@@ -153,6 +154,9 @@ test('creates drafts with Todo, dates and ID but no Assignees', async () => {
       is_new: true, old_status: null, new_status: 'Todo' }] });
   const created = calls.find(call => call.operation === 'Create');
   assert.equal(created.input.title, event.summary);
+  assert.ok(created.input.body.startsWith(
+    '<!-- Ide írhatsz saját kommenteket, a vonal fölé. -->\n\n'
+    + `${divider}\n\n- <https://example.com/event>`));
   assert.match(created.input.body, /<!-- sync-project:event-v1-/);
   const updates = calls.filter(call => call.operation === 'Set');
   assert.deepEqual(updates.map(call => call.input.fieldId),
@@ -239,9 +243,10 @@ test('19 new events need nine requests, with at most 20 mutations per request', 
   }
 });
 
-test('an unchanged feed needs only three reads and retains its report', async () => {
+test('an unchanged feed with notes needs only three reads and retains its report', async () => {
   const current = item(prepared.id, 'Done');
-  current.content = { ...current.content, title: prepared.summary, body: prepared.body };
+  current.content.title = prepared.summary;
+  current.content.body = `Manual note\n\n${prepared.body}`;
   current.start = { date: dateOnly(event.dtstart) };
   current.end = { date: dateOnly(event.dtend) };
   current.location = { text: event.location };
@@ -250,6 +255,33 @@ test('an unchanged feed needs only three reads and retains its report', async ()
   assert.equal(requests.length, 3);
   assert.ok(!calls.some(call => call.input));
   assert.equal(report.events[0].new_status, 'Done');
+});
+
+test('refresh replaces generated details while preserving notes and their whitespace', async () => {
+  const current = item(prepared.id, 'Done');
+  const unspacedRule = divider.replaceAll(' ', '');
+  const notes = `## Review\r\n\r\nAsk the organizer.  \r\n\r\n${unspacedRule}\r\n\r\n`;
+  const boundary = prepared.body.indexOf(divider);
+  current.content.body = notes + prepared.body.slice(boundary).replace(/\n/g, '\r\n');
+  const [updated] = loadEvents([{ source: {
+    ...event, summary: 'Car Meet!', description: 'New details'
+  } }]);
+  const { api, calls } = fixture([current]);
+  await sync(api, 'owner', 1, [updated]);
+  assert.deepEqual(calls.find(call => call.operation === 'Refresh').input, {
+    draftIssueId: current.content.id,
+    title: 'Car Meet!',
+    body: notes + updated.body.slice(boundary),
+  });
+});
+
+test('an existing draft without a notes divider gets an empty notes section', async () => {
+  const current = item(prepared.id, 'Done');
+  current.content.title = prepared.summary;
+  current.content.body = prepared.body.slice(prepared.body.indexOf('- <'));
+  const { api, calls } = fixture([current]);
+  await sync(api, 'owner', 1, [prepared]);
+  assert.equal(calls.find(call => call.operation === 'Refresh').input.body, prepared.body);
 });
 
 test('a changed end date writes only that field', async () => {

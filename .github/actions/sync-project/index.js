@@ -1,6 +1,10 @@
 const { createHash } = require('node:crypto');
 const { readFile, writeFile, appendFile } = require('node:fs/promises');
 
+const notesHeader = '<!-- Ide írhatsz saját kommenteket, a vonal fölé. -->\n\n';
+const notesDivider = [20, 21, 19].map(length => '_'.repeat(length)).join('  ');
+const notesBoundary = new RegExp(`^${notesDivider}\\r?$`, 'm');
+
 /** Normalize identity text without depending on punctuation, accents or spacing. */
 function normalize(value) {
   return value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
@@ -95,7 +99,7 @@ function description(event, id) {
     if (value)
       sections.push(`**${label}:** ${markdown(value)}\n`);
   sections.push(`<!-- sync-project:${id} -->`);
-  return sections.join('\n').trim();
+  return `${notesHeader}${notesDivider}\n\n${sections.join('\n').trim()}`;
 }
 
 /** Validate the complete snapshot before performing any project mutations. */
@@ -214,12 +218,12 @@ class MutationBuilder {
     );
   }
 
-  refresh(draftIssueId, event) {
+  refresh(draftIssueId, title, body) {
     this.#prepare(
       'UpdateProjectV2DraftIssueInput!',
       'updateProjectV2DraftIssue',
       'draftIssue { id }',
-      { draftIssueId, title: event.summary, body: event.body }
+      { draftIssueId, title, body }
     );
   }
 
@@ -380,8 +384,13 @@ async function sync(api, owner, number, events) {
     const unfinished = item && !item.eventId?.text && !item.status?.name;
     if (fresh) {
       item = newItems.get(event.id);
-    } else if (item.content.title !== event.summary || item.content.body !== event.body) {
-      mutations.refresh(item.content.id, event);
+    } else {
+      const { id, title, body } = item.content;
+      const boundary = body?.search(notesBoundary) ?? -1;
+      const nextBody = boundary < 0 ? event.body
+        : body.slice(0, boundary) + event.body.slice(notesHeader.length);
+      if (title !== event.summary || body !== nextBody)
+        mutations.refresh(id, event.summary, nextBody);
     }
     // Body markers recover drafts if creation succeeds but a later batch fails.
     if (fresh || unfinished || item.status?.name === 'Old')

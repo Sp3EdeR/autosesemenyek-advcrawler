@@ -1,7 +1,6 @@
 # autosesemenyek-advcrawler
 
-Crawler project for extracting event data from various sources for the
-[Autós Események](https://github.com/Sp3EdeR/autosesemenyek) project.
+Crawler project for extracting event data from various sources for the [Autós Események](https://github.com/Sp3EdeR/autosesemenyek) project.
 
 The crawler uses:
 
@@ -45,13 +44,9 @@ poetry run crawl --help
 
 ### Output and filters
 
-By default, the output is generated at `$CWD/crawled.json`. The output is
-validated against the [crawler output schema](src/event_crawler/output.schema.json).
-Invalid output produces a yellow `WARNING:` on standard error but is still written.
+By default, the output is generated at `$CWD/crawled.json`. The output is validated against the [crawler output schema](src/event_crawler/output.schema.json). Invalid output produces a yellow `WARNING:` on standard error but is still written.
 
-Use `poetry run crawl --future-only` to exclude past events while keeping ongoing and undated
-events. The cutoff is fixed at startup, and date-only events last through the end of their day
-in Europe/Budapest.
+Use `poetry run crawl --future-only` to exclude past events while keeping ongoing and undated events. The cutoff is fixed at startup, and date-only events last through the end of their day in Europe/Budapest.
 
 ## Deduper
 
@@ -83,8 +78,7 @@ By default, the output is generated at `$CWD/deduped.json`.
 
 ### Filtering out events already in autosesemenyek
 
-`dedup-filter` removes events that already come from the autosesemenyek list, leaving only new
-events. It keeps an event only if none of its source keys contain `autosesemenyek`.
+`dedup-filter` removes events that already come from the autosesemenyek list, leaving only new events. It keeps an event only if none of its source keys contain `autosesemenyek`.
 
 Run deduplication into a file, then filter it:
 
@@ -93,16 +87,13 @@ poetry run event-clusterizer process -o crawled/deduplicated_events.json <input.
 poetry run dedup-filter crawled/deduplicated_events.json crawled/new_events.json
 ```
 
-The filter reads the first file and writes the remaining events to the second file. It prints the
-input and output event counts.
+The filter reads the first file and writes the remaining events to the second file. It prints the input and output event counts.
 
-The filter reads the first file and writes the remaining events to the second file. It prints the
-input and output event counts.
+The filter reads the first file and writes the remaining events to the second file. It prints the input and output event counts.
 
 ### Training the deduper
 
-For the training process, manual pairing, and retraining options, see
-[dedupe/README.md](dedupe/README.md). To start an interactive training session:
+For the training process, manual pairing, and retraining options, see [dedupe/README.md](dedupe/README.md). To start an interactive training session:
 
 ```bash
 poetry run event-clusterizer train
@@ -124,21 +115,17 @@ In GitHub Actions, open **Manual Event Feed**, choose **Run workflow**, and past
 
 ## Development
 
-First, set the created virtual environment's location to be within the project folder with the
-following command. Run this command inside the `autosesemenyek-advcrawler` directory.
+First, set the created virtual environment's location to be within the project folder with the following command. Run this command inside the `autosesemenyek-advcrawler` directory.
 
 ```bash
 poetry config virtualenvs.in-project true --local
 ```
 
-After this, you can install Poetry using the process defined in the
-[Installing the crawler](#installing-the-crawler) section. There is no need to run the crawler.
+After this, you can install Poetry using the process defined in the [Installing the crawler](#installing-the-crawler) section. There is no need to run the crawler.
 
 ### Debugging in VS Code
 
-Use the following Visual Studio Code launch configuration if you use this IDE, or convert this
-launch configuration to your favourite IDE's configuration. This configuration creates its output
-under the `crawled` subdirectory.
+Use the following Visual Studio Code launch configuration if you use this IDE, or convert this launch configuration to your favourite IDE's configuration. This configuration creates its output under the `crawled` subdirectory.
 
 ```json
 {
@@ -169,23 +156,18 @@ under the `crawled` subdirectory.
 
 ### Triggers
 
-The **Crawl Calendars** and **Crawl Event Feed** workflows have no schedule. They start on
-`workflow_dispatch`: from the Actions tab, or from the Google Apps Script in the [gas/](gas/)
-folder. The **Update Dashboard** workflow runs after each successful **Crawl Event Feed** run.
+The **Crawl Calendars** and **Crawl Event Feed** workflows have no schedule. They start on `workflow_dispatch`: from the Actions tab, or from the Google Apps Script in the [gas/](gas/) folder. The **Update Dashboard** workflow runs after each successful **Crawl Event Feed** run.
 
 ### Starting the crawls from Google Apps Script
 
-GitHub's cron-started runs can wait a long time in the queue, so the Google Apps Script is the
-primary trigger. It dispatches the workflows through a GitHub App. See
-[gas/README.md](gas/README.md) for setup and maintenance.
+GitHub's cron-started runs can wait a long time in the queue, so the Google Apps Script is the primary trigger. It dispatches the workflows through a GitHub App. See [gas/README.md](gas/README.md) for setup and maintenance.
 
 ### Project outputs
 
-This project has an automatic GitHub actions job set up to run crawling jobs regularly. See the
-latest data here:
+This project has an automatic GitHub actions job set up to run crawling jobs regularly. Find the latest [crawled event data here](https://raw.githubusercontent.com/Sp3EdeR/autosesemenyek-advcrawler/refs/heads/crawled/events.json).
 
-https://raw.githubusercontent.com/Sp3EdeR/autosesemenyek-advcrawler/refs/heads/crawled/events.json
+#### GitHub Projects dashboard
 
-There is also a GitHub project to register and manage events that await being added to the calendar. These events are crawled from many different sources on the web. See it here:
+The [event dashboard](https://github.com/users/Sp3EdeR/projects/1) tracks crawled events awaiting addition to the calendar. The **Update Dashboard** workflow creates and refreshes draft items with source links and event details.
 
-https://github.com/users/Sp3EdeR/projects/1
+To add a note, edit the draft description and write above the horizontal divider. A comment in the editor shows where to write. Leave the divider intact: sync preserves everything above it and refreshes the event details below.
