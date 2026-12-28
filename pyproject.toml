@@ -37,6 +37,15 @@ ocr = ["paddleocr", "paddlepaddle", "numpy", "opencv-python"]
 [tool.poetry.group.dev.dependencies]
 ruff = "^0.16.9"
 
+[tool.poetry.group.test]
+optional = true
+
+[tool.poetry.group.test.dependencies]
+pytest = "^9.0"
+pytest-cov = "^7.0"
+pytest-html = "^4.1.1"
+pytest-xdist = "^3.8"
+
 [tool.poetry.group.geoip]
 optional = true
 
@@ -55,6 +64,10 @@ concat-events = "utilities.concat_events:main"
 [build-system]
 requires = ["poetry-core>=1.8.0"]
 build-backend = "poetry.core.masonry.api"
+
+[tool.pytest.ini_options]
+testpaths = ["test"]
+markers = ["FEATURE(name): feature title for an inline BDD scenario"]
 
 [tool.ruff]
 line-length = 100

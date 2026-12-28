@@ -1,0 +1,72 @@
+name: CI - Tests and linting
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  checks: write
+
+env:
+  POETRY_VERSION: "2.3.4"
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+      - name: Add Poetry to PATH
+        run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install Poetry
+        uses: snok/install-poetry@v1
+        with:
+          version: ${{ env.POETRY_VERSION }}
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: poetry
+      - name: Install dependencies
+        run: poetry sync --no-interaction --with=test --extras=dedupe --extras=ocr
+      # Camoufox anti-fingerprint: WebCodecs H.264 needs the system libavcodec
+      - name: Install FFmpeg libavcodec
+        uses: ./.github/actions/install-libavcodec
+      - name: Cache Camoucat browser
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/camoucat
+          key: camoucat-${{ runner.os }}-${{ hashFiles('poetry.lock') }}
+      - name: Fetch Camoucat browser
+        run: poetry run camoucat fetch
+      - name: Run tests
+        run: >-
+          poetry run pytest -v -ra -p no:cacheprovider -n 4
+          --junitxml="reports/pytest.xml"
+          --cov=src
+          --cov-report=html:reports/coverage-html
+          --cov-report=markdown:reports/coverage.md
+      - name: Add pytest summary
+        if: ${{ always() && hashFiles('reports/pytest.xml') != '' }}
+        uses: test-summary/action@v2
+        with:
+          paths: reports/pytest.xml
+          show: all
+          folded: true
+      - name: Add coverage summary
+        if: ${{ always() && hashFiles('reports/coverage.md') != '' }}
+        run: |
+          echo "## Coverage" >> "$GITHUB_STEP_SUMMARY"
+          cat reports/coverage.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload HTML coverage
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: reports/coverage-html
+          if-no-files-found: warn
