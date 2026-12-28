@@ -16,3 +16,5 @@ dist/
 /*.json
 /dedupe/*.json
 !.github/
+reports/
+/.coverage

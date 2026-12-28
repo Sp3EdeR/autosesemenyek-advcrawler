@@ -17,6 +17,7 @@ concurrency:
 
 env:
   POETRY_VERSION: "2.3.4"
+  PYTHON_VERSION: "3.12"
 
 jobs:
   import:
@@ -35,7 +36,7 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: ${{ env.PYTHON_VERSION }}
           cache: poetry
       - name: Install dependencies
         run: poetry install --no-interaction

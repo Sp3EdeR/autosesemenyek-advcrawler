@@ -123,6 +123,18 @@ poetry config virtualenvs.in-project true --local
 
 After this, you can install Poetry using the process defined in the [Installing the crawler](#installing-the-crawler) section. There is no need to run the crawler.
 
+### Testing
+
+Install the optional test dependencies and extras, then run all tests:
+
+```bash
+poetry sync --with=test --extras=dedupe --extras=ocr
+poetry run pytest -ra
+```
+
+The suite uses inline pytest BDD. See [test/README.md](test/README.md) for
+scenario conventions, fake HTTP servers, and CI reporting details.
+
 ### Debugging in VS Code
 
 Use the following Visual Studio Code launch configuration if you use this IDE, or convert this launch configuration to your favourite IDE's configuration. This configuration creates its output under the `crawled` subdirectory.
