@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import inspect
-import re
-from datetime import date
 from typing import Annotated, Any, ClassVar, TypeVar
 
 from utilities import normalize_text_for_match
@@ -75,29 +73,6 @@ class ParserBase:
             return is_future is not False
 
         return [row for row in aggregate if keep_row(row)] if future_only else aggregate
-
-    @staticmethod
-    def _extract_iso_date_from_caption(caption: str, day: int) -> str | None:
-        """Extract an ISO date from a month caption and day number."""
-        caption_norm = ParserBase._normalize_text_for_match(caption)
-        month = None
-        for month_name, month_number in HUNGARIAN_MONTHS.items():
-            if month_name in caption_norm:
-                month = month_number
-                break
-
-        if month is None:
-            return None
-
-        year_match = re.search(r"\b(\d{4})\b", caption_norm)
-        if not year_match:
-            return None
-
-        year = int(year_match.group(1))
-        try:
-            return date(year, month, day).isoformat()
-        except ValueError:
-            return None
 
     @staticmethod
     def _normalize_text_for_match(text: str) -> str:
