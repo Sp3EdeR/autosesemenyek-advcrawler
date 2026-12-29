@@ -16,10 +16,19 @@ from .common import (
 
 def configure_parser(parser: argparse.ArgumentParser) -> None:
     """Define arguments for the process sub-command."""
-    parser.add_argument("input_files", nargs="+", type=str, help="one or more input event JSON files")
-    parser.add_argument("-o", "--output", default=Path("deduped.json"), type=Path, help="output JSON file path")
+    parser.add_argument(
+        "input_files", nargs="+", type=str, help="one or more input event JSON files"
+    )
+    parser.add_argument(
+        "-o", "--output", default=Path("deduped.json"), type=Path, help="output JSON file path"
+    )
     parser.add_argument("--settings", type=Path, default=SETTINGS_PATH)
-    parser.add_argument("--threshold", type=probability, default=0.5, help="cluster threshold; higher favors precision, lower favors recall")
+    parser.add_argument(
+        "--threshold",
+        type=probability,
+        default=0.5,
+        help="cluster threshold; higher favors precision, lower favors recall",
+    )
     parser.set_defaults(handler=run)
 
 

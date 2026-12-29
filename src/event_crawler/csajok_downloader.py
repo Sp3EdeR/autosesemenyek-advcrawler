@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from event_crawler.downloader_base import DownloaderBase, ParserBase
 from utilities.event_filter import event_passes_filters
 
+
 # NOTE: This downloader uses Bright Data's DCA API to fetch events from Csajok a Motoron calendar.
 class CsajokDownloader(DownloaderBase):
     """Download Csajok a Motoron calendar events via Bright Data."""
@@ -28,7 +29,7 @@ class CsajokDownloader(DownloaderBase):
 
     @staticmethod
     def _fetch_events() -> bytes:
-        params = urlencode({ "collector": CsajokDownloader.collector_id, "timeout": "50s" })
+        params = urlencode({"collector": CsajokDownloader.collector_id, "timeout": "50s"})
         request = Request(
             f"{CsajokDownloader.url}?{params}",
             data=b"{}",
@@ -71,10 +72,11 @@ class CsajokDownloader(DownloaderBase):
                         self._parse_datetime(
                             end_value, item.get("end_timezone") or calendar_timezone
                         )
-                        if end_value else None
+                        if end_value
+                        else None
                     )
 
-                event = { "summary": summary, "url": url, "dtstart": start.isoformat() }
+                event = {"summary": summary, "url": url, "dtstart": start.isoformat()}
                 if end is not None:
                     event["dtend"] = end.isoformat()
                 for field in ("location", "description"):

@@ -39,8 +39,7 @@ class AutosesemenyekDownloader(DownloaderBase):
                 end = datetime.fromisoformat(row["end"])
                 # The spreadsheet represents all-day dates as UTC-midnight pairs.
                 if all(
-                    dt.time() == time.min and dt.utcoffset() == timedelta(0)
-                    for dt in (start, end)
+                    dt.time() == time.min and dt.utcoffset() == timedelta(0) for dt in (start, end)
                 ):
                     event["dtstart"] = start.date().isoformat()
                     event["dtend"] = (end.date() - timedelta(days=1)).isoformat()

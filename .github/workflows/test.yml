@@ -34,6 +34,10 @@ jobs:
           cache: poetry
       - name: Install dependencies
         run: poetry sync --no-interaction --with=test --extras=dedupe --extras=ocr
+      - name: Run Ruff lint
+        run: poetry run ruff check src test
+      - name: Check Ruff formatting
+        run: poetry run ruff format --check src
       # Camoufox anti-fingerprint: WebCodecs H.264 needs the system libavcodec
       - name: Install FFmpeg libavcodec
         uses: ./.github/actions/install-libavcodec

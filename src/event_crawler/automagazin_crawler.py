@@ -18,16 +18,12 @@ class AutomagazinCrawler(CrawlerBase):
 
     @property
     def next_selectors(self) -> list[str]:
-        return [
-            "section[class*=tribe] a[rel=next]"
-        ]
+        return ["section[class*=tribe] a[rel=next]"]
 
     @property
     def page_content_selectors(self) -> list[str]:
         # Using the main calendar container or entire DOM to track changes
-        return [
-            "ul[class*=calendar-list]"
-        ]
+        return ["ul[class*=calendar-list]"]
 
     @property
     def next_click_options(self) -> dict[str, Any] | None:

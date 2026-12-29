@@ -7,15 +7,13 @@ from html import escape as esc_html
 from typing import TextIO
 from urllib.parse import quote_plus
 
+
 def load_events(path: str) -> Iterable[dict]:
     with open(path, encoding="utf-8") as f:
         raw = json.load(f)
 
-    return (
-        {**payload, "src_id": src_key}
-        for item in raw
-        for src_key, payload in item.items()
-    )
+    return ({**payload, "src_id": src_key} for item in raw for src_key, payload in item.items())
+
 
 def filter_events(events: Iterable[dict]) -> Iterable[dict]:
     invalid = []
@@ -29,6 +27,7 @@ def filter_events(events: Iterable[dict]) -> Iterable[dict]:
         print("Events missing dtstart or summary:")
         for ev in invalid:
             print(f"  - {ev}")
+
 
 def write_markdown(strm: TextIO, events: list[dict]) -> int:
     def fmt_dt(value: str | None) -> str:
@@ -86,7 +85,7 @@ def write_markdown(strm: TextIO, events: list[dict]) -> int:
         for key, value in ev.items():
             if key in skip or not value:
                 continue
-            key_f = key.replace('_', ' ').capitalize()
+            key_f = key.replace("_", " ").capitalize()
             val_f = value.strip(" \n\t")
             if not has_html_break.search(val_f):
                 if not has_html_link.search(val_f):
@@ -101,6 +100,7 @@ def write_markdown(strm: TextIO, events: list[dict]) -> int:
         strm.write("\n---\n\n")
 
     return len(events)
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Format crawled events into Markdown")

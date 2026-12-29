@@ -1,4 +1,5 @@
 """Text OCR model implementation using standard PaddleOCR."""
+
 from __future__ import annotations
 
 import json
@@ -13,12 +14,7 @@ from ocr.base_ocr import BaseOCREngine
 class TextOCREngine(BaseOCREngine):
     """PaddleOCR engine wrapper for standard text recognition (OCR)."""
 
-    def __init__(
-        self,
-        lang: str = "hu",
-        enable_mkldnn: bool = False,
-        **kwargs: Any
-    ) -> None:
+    def __init__(self, lang: str = "hu", enable_mkldnn: bool = False, **kwargs: Any) -> None:
         """
         Initialize the Text OCR engine.
 
@@ -34,11 +30,12 @@ class TextOCREngine(BaseOCREngine):
     def _initialize_model(self) -> Any:
         """Initialize standard PaddleOCR model."""
         from paddleocr import PaddleOCR
+
         return PaddleOCR(
             use_textline_orientation=True,
             lang=self.lang,
             enable_mkldnn=self.enable_mkldnn,
-            **self.kwargs
+            **self.kwargs,
         )
 
     def process(
@@ -47,7 +44,7 @@ class TextOCREngine(BaseOCREngine):
         save_path: str | None = None,
         log_id: str | None = None,
         confidence_threshold: float | None = None,
-        **kwargs: Any
+        **kwargs: Any,
     ) -> list[dict[str, Any]]:
         """
         Process the image to detect and transcribe text with bounding box coordinates.
@@ -90,13 +87,15 @@ class TextOCREngine(BaseOCREngine):
                     y_center = 0.0
                     x_center = 0.0
 
-                extracted_data.append({
-                    "text": text,
-                    "score": score,
-                    "confidence": score,
-                    "y": y_center,
-                    "x": x_center,
-                })
+                extracted_data.append(
+                    {
+                        "text": text,
+                        "score": score,
+                        "confidence": score,
+                        "y": y_center,
+                        "x": x_center,
+                    }
+                )
 
             # Save PaddleOCR internal json if save_path is provided
             if save_path:

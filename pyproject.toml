@@ -72,6 +72,10 @@ markers = ["FEATURE(name): feature title for an inline BDD scenario"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+force-exclude = true
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.format]
+exclude = ["test/**/*.py", ".agents/**/*.md"]

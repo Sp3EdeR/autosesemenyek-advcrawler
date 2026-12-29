@@ -32,7 +32,7 @@ def filter_events(
         ids = "|".join(sorted(event_ids))
         pattern = re.compile(
             r"https?://(?:\w+\.)*(facebook|fb)\.com/(?:[^/]+/)*?"
-            rf'(?P<event_id>{ids})\b',
+            rf"(?P<event_id>{ids})\b",
             re.IGNORECASE,
         )
         # Standard JSON leaves slashes intact; also accept optional JSON slash escaping.
@@ -40,7 +40,8 @@ def filter_events(
             match["event_id"] for match in pattern.finditer(current_feed.replace(r"\/", "/"))
         }
     return [
-        row for row in events
+        row
+        for row in events
         if all(facebook_event_id(event["url"]) not in matched_ids for event in row.values())
     ]
 
@@ -49,7 +50,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input_json")
     parser.add_argument(
-        "-f", "--filter", dest="filter_json", action="append", required=True,
+        "-f",
+        "--filter",
+        dest="filter_json",
+        action="append",
+        required=True,
         help="Exclude matches by URL from these feeds; may be supplied multiple times.",
     )
     parser.add_argument("-o", "--output", dest="output_json", required=True)

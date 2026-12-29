@@ -15,12 +15,29 @@ class OldtimerDownloader(ICalDownloaderBase):
 
     _lang_detector = LanguageDetectorBuilder.from_languages(
         Language.HUNGARIAN,
-        Language.BULGARIAN, Language.CROATIAN, Language.CZECH, Language.DANISH,
-        Language.DUTCH, Language.ENGLISH, Language.ESTONIAN, Language.FINNISH,
-        Language.FRENCH, Language.GERMAN, Language.GREEK, Language.ITALIAN,
-        Language.LATVIAN, Language.LITHUANIAN, Language.NYNORSK, Language.POLISH,
-        Language.PORTUGUESE, Language.ROMANIAN, Language.SERBIAN, Language.SLOVAK,
-        Language.SLOVENE, Language.SPANISH, Language.SWEDISH
+        Language.BULGARIAN,
+        Language.CROATIAN,
+        Language.CZECH,
+        Language.DANISH,
+        Language.DUTCH,
+        Language.ENGLISH,
+        Language.ESTONIAN,
+        Language.FINNISH,
+        Language.FRENCH,
+        Language.GERMAN,
+        Language.GREEK,
+        Language.ITALIAN,
+        Language.LATVIAN,
+        Language.LITHUANIAN,
+        Language.NYNORSK,
+        Language.POLISH,
+        Language.PORTUGUESE,
+        Language.ROMANIAN,
+        Language.SERBIAN,
+        Language.SLOVAK,
+        Language.SLOVENE,
+        Language.SPANISH,
+        Language.SWEDISH,
     ).build()
 
     def _is_hungarian(self, text: str) -> bool:
