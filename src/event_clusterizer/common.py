@@ -41,8 +41,7 @@ def load_dedupe_modules() -> tuple[Any, Any]:
         variables_module = importlib.import_module("dedupe.variables")
     except ModuleNotFoundError as exc:
         raise RuntimeError(
-            "Unable to import the installed dedupe package. "
-            f"Missing module: {exc.name}."
+            f"Unable to import the installed dedupe package. Missing module: {exc.name}."
         ) from exc
 
     return dedupe_module, variables_module
@@ -88,9 +87,7 @@ def preprocess_events(events: Iterable[WrappedEvent]) -> dict[int, Record]:
             processed["dtstart_norm"] = _normalized_date(processed["dtstart"])
             processed["dtend_norm"] = _normalized_date(processed.get("dtend"), is_end_date=True)
             desc = processed.get("description")
-            processed["description_norm"] = _normalized_dedupe_text(
-                desc, DESCRIPTION_NORM_MAX_LEN
-            )
+            processed["description_norm"] = _normalized_dedupe_text(desc, DESCRIPTION_NORM_MAX_LEN)
             loc = processed.get("location")
             processed["location_norm"] = _normalized_dedupe_text(loc, LOCATION_NORM_MAX_LEN)
             town_sources = " ".join(filter(None, [loc, processed["summary"], desc]))
@@ -153,7 +150,7 @@ def _merge_cluster_records(records: Sequence[Record]) -> WrappedEvent:
             merged[field] = "\n".join(str(value) for value in values)
 
     src_key = ", ".join(sorted({rec["src"] for rec in records if "src" in rec}))
-    return { src_key: merged }
+    return {src_key: merged}
 
 
 def _normalized_date(value: str | None, *, is_end_date: bool = False) -> str | None:
@@ -165,9 +162,14 @@ def _normalized_date(value: str | None, *, is_end_date: bool = False) -> str | N
     timestamp = datetime.fromisoformat(value)
     if timestamp.tzinfo is not None:
         timestamp = timestamp.astimezone(DATE_TIMEZONE)
-    if is_end_date and not any((
-        timestamp.hour, timestamp.minute, timestamp.second, timestamp.microsecond,
-    )):
+    if is_end_date and not any(
+        (
+            timestamp.hour,
+            timestamp.minute,
+            timestamp.second,
+            timestamp.microsecond,
+        )
+    ):
         timestamp -= timedelta(days=1)
     return timestamp.date().isoformat()
 

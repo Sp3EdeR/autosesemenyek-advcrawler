@@ -12,21 +12,26 @@ from event_crawler.parser_base import ParserBase
 CONTENT_TIMEOUT_MS = 15000
 PAGE_RETRIES = 2
 
+
 class CrawlerBase(ABC, ParserBase):
     """Abstract base class for calendar event crawlers."""
 
-    url: Annotated[ClassVar[str],
-        "URL of the crawler's target page. Override in each subclass."]
+    url: Annotated[ClassVar[str], "URL of the crawler's target page. Override in each subclass."]
 
-    max_pages: Annotated[ClassVar[int],
-        "Maximum number of pages to crawl. Override in a subclass if needed."] = 30
+    max_pages: Annotated[
+        ClassVar[int], "Maximum number of pages to crawl. Override in a subclass if needed."
+    ] = 30
 
-    reloading_pager: Annotated[ClassVar[bool],
+    reloading_pager: Annotated[
+        ClassVar[bool],
         "Whether the next-page control reloads the entire page. "
-        "Affects how to wait for the next page load. Override in a subclass if needed."] = False
+        "Affects how to wait for the next page load. Override in a subclass if needed.",
+    ] = False
 
-    _registry: Annotated[ClassVar[dict[str, type[CrawlerBase]]], # pyright: ignore[reportIncompatibleVariableOverride]
-        "Registry of all crawler implementations. Automatically populated."] = {}
+    _registry: Annotated[
+        ClassVar[dict[str, type[CrawlerBase]]],  # pyright: ignore[reportIncompatibleVariableOverride]
+        "Registry of all crawler implementations. Automatically populated.",
+    ] = {}
 
     def build_camoufox_launch_options(self) -> dict[str, Any]:
         """Return Camoufox launch options for this crawler instance."""
@@ -41,7 +46,7 @@ class CrawlerBase(ABC, ParserBase):
 
     async def is_page_empty(self, page: Page) -> bool:
         """Returns whether the currently visible calendar page has no events.
-        
+
         When returning True, the crawler will stop loading new pages. Override to stop on empty
         pages, and when the next button is always active.
         """
@@ -88,9 +93,7 @@ class CrawlerBase(ABC, ParserBase):
             aggregate.extend(page_data)
 
             moved = await self._activate_next_page(
-                page,
-                preferred_selectors=self.next_selectors,
-                click_options=self.next_click_options
+                page, preferred_selectors=self.next_selectors, click_options=self.next_click_options
             )
             if not moved:
                 print(f"[{self.id}] No further pages detected after page {page_number}.")
@@ -142,10 +145,10 @@ class CrawlerBase(ABC, ParserBase):
         return None
 
     async def _activate_next_page(
-            self,
-            page: Page,
-            preferred_selectors: list[str],
-            click_options: dict[str, Any] | None = None,
+        self,
+        page: Page,
+        preferred_selectors: list[str],
+        click_options: dict[str, Any] | None = None,
     ) -> bool:
         """Click next and wait until the calendar signature changes.
 
@@ -180,6 +183,7 @@ class CrawlerBase(ABC, ParserBase):
 
         print(f"[{self.id}] Timed out waiting for next page content to change.")
         raise PlaywrightTimeoutError(f"Next page did not load in time for {self.id}.")
+
 
 class SinglePageCrawlerBase(CrawlerBase):
     """Base crawler for single-page calendars that don't require pagination."""

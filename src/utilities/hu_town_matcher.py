@@ -16,11 +16,12 @@ _TOWN_MAP: dict[str, str] | None = None
 
 def _get_towns_trie() -> marisa_trie.Trie:
     """Return a trie built from the Hungarian towns file."""
+
     def load_towns():
         for town_file in os.listdir(_HU_TOWNS_DIR):
             if not town_file.endswith("towns.txt"):
                 continue
-            with open(os.path.join(_HU_TOWNS_DIR, town_file), 'r', encoding='UTF-8') as file:
+            with open(os.path.join(_HU_TOWNS_DIR, town_file), encoding="UTF-8") as file:
                 for line in file:
                     town = line.rstrip().lower()
                     if town:
@@ -34,10 +35,11 @@ def _get_towns_trie() -> marisa_trie.Trie:
 
 def _get_town_map() -> dict[str, str]:
     """Return a dictionary of town name replacements."""
+
     def load_replacers() -> dict[str, str]:
         replacers: dict[str, str] = {}
         replacements_file = os.path.join(_HU_TOWNS_DIR, "explicit-map.csv")
-        with open(replacements_file, 'r', encoding='UTF-8') as file:
+        with open(replacements_file, encoding="UTF-8") as file:
             for line in file:
                 parts = line.rstrip().lower().split(";", 1)
                 replacers[parts[0]] = parts[1]
@@ -50,7 +52,7 @@ def _get_town_map() -> dict[str, str]:
 
 
 def _get_hu_special_inflections(word: str) -> list[str]:
-    search_words = [ word ]
+    search_words = [word]
     last_char = word[-1:]
     if last_char in ("i", "n"):
         # Find Ja`noshalmi -> Ja`noshalma

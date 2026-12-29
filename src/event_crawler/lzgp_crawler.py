@@ -11,8 +11,8 @@ from playwright.async_api import Page
 from event_crawler.crawler_base import ParserBase, SinglePageCrawlerBase
 from event_crawler.parser_base import HUNGARIAN_MONTHS
 
-# Maps track lengths to their canonical names. This is the most reliable way 
-# to identify tracks because the OCR detects length numbers consistently, 
+# Maps track lengths to their canonical names. This is the most reliable way
+# to identify tracks because the OCR detects length numbers consistently,
 # whereas text-based track names often get split across multiple bounding boxes.
 _LENGTH_TO_TRACK: dict[str, str] = {
     "1200m": "teljes nyomvonal",
@@ -28,6 +28,7 @@ _LENGTH_TO_TRACK: dict[str, str] = {
 #   - High: merges adjacent rows into single horizontal strings.
 #   - Low: breaks individual sentences into distinct vertical fragments.
 Y_THRESHOLD: float = 25.0
+
 
 class LzgpCrawler(SinglePageCrawlerBase):
     """Crawler for the LZGP Gokart Championship race calendar on lzgp.hu.
@@ -51,7 +52,6 @@ class LzgpCrawler(SinglePageCrawlerBase):
     # --- OCR-related configuration ---
     _OCR_LANG = "hu"
     _OCR_CONFIDENCE_THRESHOLD = 0.7
-
 
     def _initialize_image_dependencies(self) -> tuple[Any, Any]:
         """Load optional image-processing dependencies when image parsing starts."""
@@ -112,6 +112,7 @@ class LzgpCrawler(SinglePageCrawlerBase):
     def _run_ocr(self, img_data: Any) -> list[dict[str, Any]]:
         """Runs text recognition on the image and returns bounding box details."""
         from ocr.models.text_ocr import TextOCREngine
+
         engine = TextOCREngine(lang=self._OCR_LANG, enable_mkldnn=False)
         return engine.process(
             img_data,
@@ -119,11 +120,8 @@ class LzgpCrawler(SinglePageCrawlerBase):
             confidence_threshold=self._OCR_CONFIDENCE_THRESHOLD,
         )
 
-
     @staticmethod
-    def _cluster_rows(
-        boxes: list[dict[str, Any]]
-    ) -> list[list[dict[str, Any]]]:
+    def _cluster_rows(boxes: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
         """Groups bounding boxes into horizontal rows based on y coordinate proximity."""
         if not boxes:
             return []
@@ -156,13 +154,10 @@ class LzgpCrawler(SinglePageCrawlerBase):
             for box in row:
                 # Look for a standard year format like "2026"
                 match = re.search(r"20\d{2}", box["text"])
-                if match and current_year -1 <= int(match.group(0)) <= current_year + 1 :
+                if match and current_year - 1 <= int(match.group(0)) <= current_year + 1:
                     return int(match.group(0))
 
-        raise RuntimeError(
-            f"[{LzgpCrawler.id}] Could not detect the calendar year from OCR "
-            "text."
-        )
+        raise RuntimeError(f"[{LzgpCrawler.id}] Could not detect the calendar year from OCR text.")
 
     def _parse_events(self, text_boxes: list[dict[str, Any]]) -> ParserBase.Result:
         """Parses recognized text blocks into structured race events.
@@ -194,8 +189,11 @@ class LzgpCrawler(SinglePageCrawlerBase):
             # Month is in the same row at row[1]
             normalized_month_data = self._normalize_text_for_match(row[1]["text"])
             assigned_month = next(
-                (month_num for month_name, month_num in HUNGARIAN_MONTHS.items()
-                 if month_name in normalized_month_data),
+                (
+                    month_num
+                    for month_name, month_num in HUNGARIAN_MONTHS.items()
+                    if month_name in normalized_month_data
+                ),
                 None,
             )
             if assigned_month is None:
@@ -214,21 +212,21 @@ class LzgpCrawler(SinglePageCrawlerBase):
             try:
                 event_date = date(year, assigned_month, day).isoformat()
             except ValueError:
-                print(
-                    f"[{self.id}] Invalid date: {year}-{assigned_month}-{day}, skipping."
-                )
+                print(f"[{self.id}] Invalid date: {year}-{assigned_month}-{day}, skipping.")
                 continue
 
             description = f"{track_name} ({track_length})"
 
-            events.append({
-                "lzgp": {
-                    "summary": f"LZGP Futam {round}",
-                    "dtstart": event_date,
-                    "description": description,
-                    "location": self._LOCATION,
+            events.append(
+                {
+                    "lzgp": {
+                        "summary": f"LZGP Futam {round}",
+                        "dtstart": event_date,
+                        "description": description,
+                        "location": self._LOCATION,
+                    }
                 }
-            })
+            )
 
         return self._dedupe(events)
 
@@ -241,7 +239,7 @@ class LzgpCrawler(SinglePageCrawlerBase):
         We gather all numeric candidates, sort them horizontally, skip the
         leftmost one (which represents the round number), and return the actual day.
         """
-        candidates: list[tuple[int, float]] = []   # (value, x_pos)
+        candidates: list[tuple[int, float]] = []  # (value, x_pos)
 
         for box in row_boxes:
             # Extract digits and check if they form a plausible day number (1-31)
@@ -255,7 +253,7 @@ class LzgpCrawler(SinglePageCrawlerBase):
         if not candidates:
             return None
 
-        # Sort by x position, left to right 
+        # Sort by x position, left to right
         candidates.sort(key=lambda c: c[1])
 
         if len(candidates) >= 2:

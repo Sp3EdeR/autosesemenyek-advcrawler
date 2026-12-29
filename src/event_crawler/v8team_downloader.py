@@ -20,7 +20,7 @@ class V8TeamDownloader(ICalDownloaderBase):
                 match = next((match for match in matches if match["facebook"]), matches[-1])
                 event["url"] = match["url"]
                 if not match["facebook"]:
-                    event["description"] = (text[:match.start()] + text[match.end():]).strip()
+                    event["description"] = (text[: match.start()] + text[match.end() :]).strip()
         return True
 
 

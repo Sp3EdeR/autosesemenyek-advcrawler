@@ -16,11 +16,7 @@ if sys.platform == "win32":
 class BaseOCREngine(ABC):
     """Abstract base class for PaddleOCR engines."""
 
-    def __init__(
-        self,
-        enable_mkldnn: bool = False,
-        **kwargs: Any
-    ) -> None:
+    def __init__(self, enable_mkldnn: bool = False, **kwargs: Any) -> None:
         """
         Initialize the base OCR engine.
 
@@ -51,7 +47,7 @@ class BaseOCREngine(ABC):
         img_data: typing.MatLike,
         save_path: str | None = None,
         log_id: str | None = None,
-        **kwargs: Any
+        **kwargs: Any,
     ) -> Any:
         """
         Process the image with the loaded model and extract structured results.

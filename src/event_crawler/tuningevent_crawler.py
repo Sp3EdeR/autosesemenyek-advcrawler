@@ -17,7 +17,7 @@ class TuningeventCrawler(SinglePageCrawlerBase):
     id = "tuningevent"
     url = "https://tuningevent.hu/esemenyek"
 
-    _CARD_SELECTOR = 'main article.eventCard'
+    _CARD_SELECTOR = "main article.eventCard"
     _TIMEZONE = ZoneInfo("Europe/Budapest")
 
     async def wait_until_ready(self, page: Page) -> None:
@@ -25,15 +25,13 @@ class TuningeventCrawler(SinglePageCrawlerBase):
         await page.locator(self._CARD_SELECTOR).first.wait_for(
             state="attached", timeout=CONTENT_TIMEOUT_MS
         )
-        await page.locator("footer").first.wait_for(
-            state="attached", timeout=CONTENT_TIMEOUT_MS
-        )
+        await page.locator("footer").first.wait_for(state="attached", timeout=CONTENT_TIMEOUT_MS)
 
     async def extract_page_data(self, page: Page) -> ParserBase.Result:
         rows: ParserBase.Result = []
         for card in await page.locator(self._CARD_SELECTOR).all():
             summary = self._collapse_whitespace(await card.locator("h2").inner_text())
-            href = await card.locator('a.eventDetailsButton[href]').first.get_attribute("href")
+            href = await card.locator("a.eventDetailsButton[href]").first.get_attribute("href")
             if not summary or not href:
                 raise ValueError(f"[{self.id}] Event title or details URL is missing.")
 
@@ -56,9 +54,7 @@ class TuningeventCrawler(SinglePageCrawlerBase):
             if await maps.count():
                 maps_url = (await maps.first.get_attribute("href")) or ""
                 coordinates = re.search(
-                    r"destination=(-?\d+(?:\.\d+)?)%2C(-?\d+(?:\.\d+)?)",
-                    maps_url,
-                    re.IGNORECASE
+                    r"destination=(-?\d+(?:\.\d+)?)%2C(-?\d+(?:\.\d+)?)", maps_url, re.IGNORECASE
                 )
                 if coordinates:
                     event["geo"] = f"{coordinates[1]};{coordinates[2]}"
@@ -68,18 +64,24 @@ class TuningeventCrawler(SinglePageCrawlerBase):
     @classmethod
     def _parse_datetimes(cls, text: str) -> list[str]:
         normalized = cls._normalize_text_for_match(text)
-        matches = list(re.finditer(
-            r"(\d{4})\.\s+(\w+)\s+(\d{1,2})\.\s+(\d{1,2}):(\d{2})", normalized
-        ))
+        matches = list(
+            re.finditer(r"(\d{4})\.\s+(\w+)\s+(\d{1,2})\.\s+(\d{1,2}):(\d{2})", normalized)
+        )
         if not matches:
             raise ValueError(f"[{cls.id}] Unexpected event date: {text!r}")
         datetimes = []
         for index, match in enumerate(matches):
             try:
-                datetimes.append(datetime(
-                    int(match[1]), HUNGARIAN_MONTHS[match[2]], int(match[3]),
-                    int(match[4]), int(match[5]), tzinfo=cls._TIMEZONE,
-                ).isoformat())
+                datetimes.append(
+                    datetime(
+                        int(match[1]),
+                        HUNGARIAN_MONTHS[match[2]],
+                        int(match[3]),
+                        int(match[4]),
+                        int(match[5]),
+                        tzinfo=cls._TIMEZONE,
+                    ).isoformat()
+                )
             except (KeyError, ValueError) as exc:
                 if index == 0:
                     raise ValueError(f"[{cls.id}] Unexpected event date: {text!r}") from exc

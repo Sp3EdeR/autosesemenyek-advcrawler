@@ -5,10 +5,11 @@ import io
 import json
 import random
 from pathlib import Path
+from typing import Any
 
 from .common import (
-    SETTINGS_PATH,
     DEDUPE_DIR,
+    SETTINGS_PATH,
     Record,
     load_dedupe_modules,
     load_event_lists,
@@ -24,10 +25,18 @@ TRAINING_DATA_PATH = DEDUPE_DIR / "training_data.json"
 def configure_parser(parser: argparse.ArgumentParser) -> None:
     """Attach the train handler to its parser."""
     parser.add_argument("input_files", nargs="*", default=[str(TRAINING_EVENTS_PATH)])
-    parser.add_argument("--no-auto-pairing", action="store_true", help="skip the automatic pairing process")
-    parser.add_argument("--no-manual-pairing", action="store_true", help="skip the manual pairing process")
+    parser.add_argument(
+        "--no-auto-pairing", action="store_true", help="skip the automatic pairing process"
+    )
+    parser.add_argument(
+        "--no-manual-pairing", action="store_true", help="skip the manual pairing process"
+    )
     parser.add_argument("--training-data", type=Path, default=TRAINING_DATA_PATH)
-    parser.add_argument("--training-output", type=Path, help="where to save combined labels (defaults to --training-data)")
+    parser.add_argument(
+        "--training-output",
+        type=Path,
+        help="where to save combined labels (defaults to --training-data)",
+    )
     parser.add_argument("--settings", type=Path, default=SETTINGS_PATH)
     parser.add_argument("--seed", type=int, default=0, help="random seed for reproducible sampling")
     parser.set_defaults(handler=run)
@@ -87,7 +96,8 @@ def select_pairs(records: dict[int, Record], labels: LabeledPairs) -> None:
         if action == "list":
             query = " ".join(values).casefold()
             matches = [
-                (record_id, record) for record_id, record in records.items()
+                (record_id, record)
+                for record_id, record in records.items()
                 if query in record["summary"].casefold()
             ]
             matches.sort(key=lambda item: item[1].get("dtstart_norm") or "")
@@ -98,7 +108,9 @@ def select_pairs(records: dict[int, Record], labels: LabeledPairs) -> None:
                 print(line)
             continue
 
-        if (action not in labels or len(values) != 2
+        if (
+            action not in labels
+            or len(values) != 2
             or not all(value.isdecimal() for value in values)
         ):
             print("Use match ID ID or distinct ID ID; list [title text] shows event IDs.")
@@ -122,18 +134,21 @@ def select_pairs(records: dict[int, Record], labels: LabeledPairs) -> None:
 def run(args: argparse.Namespace) -> int:
     """Train the dedupe model from the repository training dataset."""
     import numpy as np
+
     random.seed(args.seed)
     np.random.seed(args.seed)
 
     dedupe_module, variables_module = load_dedupe_modules()
     training_records = preprocess_events(load_event_lists(args.input_files))
     deduper = dedupe_module.Dedupe(
-        build_dedupe_fields(variables_module), num_cores=0, in_memory=True,
+        build_dedupe_fields(variables_module),
+        num_cores=0,
+        in_memory=True,
     )
     deduper.classifier.n_jobs = 1
 
     # Initialize existing training pre-existing training
-    labels = { "match": [], "distinct": [] }
+    labels = {"match": [], "distinct": []}
     if args.training_data.exists():
         labels = load_training_data(args.training_data)
 

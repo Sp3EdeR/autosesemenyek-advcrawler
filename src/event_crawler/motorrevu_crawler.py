@@ -10,7 +10,6 @@ from playwright.async_api import Locator, Page
 from event_crawler.crawler_base import CONTENT_TIMEOUT_MS, CrawlerBase, ParserBase
 from utilities.event_filter import event_passes_filters
 
-
 _LOCATION_SUFFIX = re.compile(
     r"\s*,\s*(?P<location>(?:[^,]+[a-zA-Z][^,]+(?:\s*,\s*[^,]*[a-zA-Z][^,]*)?)?)\s*,?\s*$"
 )
@@ -72,7 +71,7 @@ class MotorrevuCrawler(CrawlerBase):
                     continue
                 event = {
                     "dtstart": event_date.isoformat(),
-                    "summary": title[:match.start()] if match else title,
+                    "summary": title[: match.start()] if match else title,
                     "url": url,
                 }
                 if location:
@@ -89,7 +88,9 @@ class MotorrevuCrawler(CrawlerBase):
         content = page.locator(f".em-cal-date-content[data-calendar-date='{timestamp}']")
         links = await content.locator(".em-item-name a").all()
         if not links:
-            raise ValueError(f"Motorrevu date content has no event links for timestamp {timestamp}.")
+            raise ValueError(
+                f"Motorrevu date content has no event links for timestamp {timestamp}."
+            )
         return [await self._read_event_link(link) for link in links]
 
     async def _read_event_link(self, link: Locator) -> tuple[str, str]:

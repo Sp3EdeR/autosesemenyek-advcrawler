@@ -54,8 +54,7 @@ class YoungtimersCrawler(CrawlerBase):
             cells = row.locator("td")
             if await cells.count() != 2:
                 raise ValueError(
-                    "Unexpected row structure, expected exactly 2 cells: "
-                    f"{await row.inner_html()}"
+                    f"Unexpected row structure, expected exactly 2 cells: {await row.inner_html()}"
                 )
 
             dtstart = self._collapse_whitespace(await cells.nth(0).inner_text())
@@ -132,12 +131,14 @@ class YoungtimersCrawler(CrawlerBase):
                 merged[-1]["dtend"] = event_date
                 continue
 
-            merged.append({
-                "summary": row["summary"],
-                "dtstart": event_date,
-                "dtend": event_date,
-                "url": row["url"],
-                "categories": row["categories"],
-            })
+            merged.append(
+                {
+                    "summary": row["summary"],
+                    "dtstart": event_date,
+                    "dtend": event_date,
+                    "url": row["url"],
+                    "categories": row["categories"],
+                }
+            )
 
         return merged

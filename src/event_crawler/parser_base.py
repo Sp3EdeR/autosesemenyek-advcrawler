@@ -23,17 +23,19 @@ HUNGARIAN_MONTHS = {
 
 T = TypeVar("T")
 
+
 class ParserBase:
     """Abstract base class for calendar event parsers."""
 
-    id: Annotated[ClassVar[str],
-        "Unique identifier for the parser. Override in each subclass."]
+    id: Annotated[ClassVar[str], "Unique identifier for the parser. Override in each subclass."]
 
     Row = dict[str, Any]
     Result = list[Row]
 
-    _registry: Annotated[ClassVar[dict[str, type[ParserBase]]],
-        "Registry of all available parser implementations, keyed by their 'id' attribute."]
+    _registry: Annotated[
+        ClassVar[dict[str, type[ParserBase]]],
+        "Registry of all available parser implementations, keyed by their 'id' attribute.",
+    ]
     _required_registry_attrs: ClassVar[tuple[str, ...]] = ("id", "url")
 
     @classmethod
@@ -60,6 +62,7 @@ class ParserBase:
 
     def finalize_result(self, aggregate: Result, *, future_only: bool = False) -> Result:
         """Optionally filter out past events."""
+
         def keep_row(row: ParserBase.Row) -> bool:
             if not row:
                 return False

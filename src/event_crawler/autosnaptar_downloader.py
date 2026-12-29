@@ -27,15 +27,16 @@ class AutosnaptarDownloader(DownloaderBase):
             "Referer", f"https://autosnaptar.hu/?mode=list&year={today.year}&month={today.month}"
         )
         req.add_header(
-            "User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-            "(KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36"
+            "User-Agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+            "(KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36",
         )
         req.add_header("X-Requested-With", "XMLHttpRequest")
         data = {
             "startDate": today.strftime("%Y-%m-%d"),
             "endDate": (today + timedelta(days=365)).strftime("%Y-%m-%d"),
             "car_select": "",
-            "mode": "list"
+            "mode": "list",
         }
         req.data = bytes(urllib.parse.urlencode(data), encoding="utf-8")
         return await asyncio.to_thread(lambda: self.fetch_with_error_handling(req))

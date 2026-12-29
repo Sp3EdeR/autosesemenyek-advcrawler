@@ -17,7 +17,7 @@ class SodiWSeriesCrawler(CrawlerBase):
     """Crawler implementation for extracting Sodi W Series race listings."""
 
     id = "sodiwseries"
-    url = f"https://www.sodiwseries.com/en-gb/races/"
+    url = "https://www.sodiwseries.com/en-gb/races/"
     max_pages = 12
     reloading_pager = True
 
@@ -84,9 +84,7 @@ class SodiWSeriesCrawler(CrawlerBase):
                     f"[{self.id}] Unexpected Sodi table structure: {await row.inner_html()}"
                 )
 
-            dtstart = date.fromisoformat(
-                self._collapse_whitespace(await cells.nth(1).inner_text())
-            )
+            dtstart = date.fromisoformat(self._collapse_whitespace(await cells.nth(1).inner_text()))
             if dtstart < today:
                 continue
 
@@ -123,7 +121,7 @@ class SodiWSeriesCrawler(CrawlerBase):
         def make_description(evt_data, label, prefix="<p>", postfix="</p>"):
             desc = ""
             if "url" in evt_data:
-                desc += f"<a href=\"{evt_data['url']}\">{label}</a>"
+                desc += f'<a href="{evt_data["url"]}">{label}</a>'
             if "kart_model" in evt_data:
                 desc += f"{', ' if desc else ''}gokart modell: {evt_data.get('kart_model', '')}"
             return f"{prefix}{desc}{postfix}" if desc else ""
@@ -133,13 +131,13 @@ class SodiWSeriesCrawler(CrawlerBase):
         for item in aggregate:
             groups[(item["event"]["dtstart"], item["event"].get("track"))].append(item)
         for events in groups.values():
-            e1 = events[0]['event']
+            e1 = events[0]["event"]
 
             location = []
             if "track" in e1:
-                location.append(e1['track'])
+                location.append(e1["track"])
             if "town" in e1:
-                location.append(e1['town'])
+                location.append(e1["town"])
             location = ", ".join(location)
 
             event_data = {
@@ -151,17 +149,20 @@ class SodiWSeriesCrawler(CrawlerBase):
                 event_data["description"] = make_description(e1, "A futam oldala")
             else:
                 event_data["summary"] = f"{e1.get('track', e1['summary'])} Futamok"
-                event_data["description"] = "\n".join([
-                    make_description(
-                        event["event"],
-                        label=f"futam: {event['event']['summary']}",
-                        prefix="<li>",
-                        postfix="</li>"
-                    ) for event in events
-                ])
+                event_data["description"] = "\n".join(
+                    [
+                        make_description(
+                            event["event"],
+                            label=f"futam: {event['event']['summary']}",
+                            prefix="<li>",
+                            postfix="</li>",
+                        )
+                        for event in events
+                    ]
+                )
                 if event_data["description"]:
                     event_data["description"] = f"<ul>\n{event_data['description']}\n</ul>"
-            event_data["description"] += f"\n<p>Forrás: <a href=\"{self.url}\">{self.url}</a></p>"
+            event_data["description"] += f'\n<p>Forrás: <a href="{self.url}">{self.url}</a></p>'
 
             result.append({"event": event_data})
         return super().finalize_result(result, future_only=future_only)
@@ -183,10 +184,10 @@ class SodiWSeriesCrawler(CrawlerBase):
         tencaptcha_async_solver = importlib.import_module(
             "playwright_captcha.solvers.api.tencaptcha.tencaptcha.async_solver"
         )
-        CaptchaType = getattr(playwright_captcha, "CaptchaType")
-        FrameworkType = getattr(playwright_captcha, "FrameworkType")
-        TenCaptchaSolver = getattr(tencaptcha_solver, "TenCaptchaSolver")
-        AsyncTenCaptcha = getattr(tencaptcha_async_solver, "AsyncTenCaptcha")
+        CaptchaType = playwright_captcha.CaptchaType
+        FrameworkType = playwright_captcha.FrameworkType
+        TenCaptchaSolver = tencaptcha_solver.TenCaptchaSolver
+        AsyncTenCaptcha = tencaptcha_async_solver.AsyncTenCaptcha
 
         print(f"[{self.id}] Solving reCAPTCHA challenge...")
         captcha_client = AsyncTenCaptcha(api_key)

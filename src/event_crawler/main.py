@@ -63,11 +63,11 @@ class CrawlOrchestrator:
 
     _crawler_registry: Annotated[
         ClassVar[dict[str, CrawlerBase]],
-        "Registry of all available crawler implementations, keyed by their 'id' attribute."
+        "Registry of all available crawler implementations, keyed by their 'id' attribute.",
     ] = _RegistryBootstrap.build_crawler_registry()
     _downloader_registry: Annotated[
         ClassVar[dict[str, DownloaderBase]],
-        "Registry of all available downloader implementations, keyed by their 'id' attribute."
+        "Registry of all available downloader implementations, keyed by their 'id' attribute.",
     ] = _RegistryBootstrap.build_downloader_registry()
     del _RegistryBootstrap
 
@@ -125,8 +125,7 @@ class CrawlOrchestrator:
                 # The crawler ran into an exception. If the exception marks a recoverable error,
                 # retry the crawl. Otherwise, propagate the exception to terminate the process.
                 print(
-                    f"[{id}] Crawl attempt {i}/{CRAWL_RETRIES} failed: "
-                    f"{type(exc).__name__}: {exc}"
+                    f"[{id}] Crawl attempt {i}/{CRAWL_RETRIES} failed: {type(exc).__name__}: {exc}"
                 )
                 if CRAWL_RETRIES <= i:
                     raise
@@ -141,16 +140,14 @@ class CrawlOrchestrator:
                     raise
             finally:
                 if context is not None:
-                    print(
-                        f"[{id}] Closing browser context, attempt {i}/{CRAWL_RETRIES}..."
-                    )
+                    print(f"[{id}] Closing browser context, attempt {i}/{CRAWL_RETRIES}...")
                     try:
                         await asyncio.wait_for(context.close(), timeout=CLOSE_TIMEOUT_S)
                     except TimeoutError as e:
                         raise TimeoutError(f"[{id}] Timeout while trying to close context.") from e
 
         raise RuntimeError(f"[{id}] Crawl exited retry loop unexpectedly.")
-    
+
     async def _run_single_downloader(self, id: str) -> tuple[str, ParserBase.Result]:
         print(f"[{id}] Starting downloader...")
         downloader = self._downloaders[id]
@@ -251,9 +248,10 @@ class CrawlOrchestrator:
         payload: ParserBase.Result = []
         for id, crawler_rows in results:
             for row in crawler_rows:
-                prefixed_row = {f"{id}_{key}": value for key, value in sorted(
-                    row.items(), key=lambda item: item[0]
-                )}
+                prefixed_row = {
+                    f"{id}_{key}": value
+                    for key, value in sorted(row.items(), key=lambda item: item[0])
+                }
                 payload.append(prefixed_row)
 
         payload.sort(key=lambda r: json.dumps(r, sort_keys=True, ensure_ascii=False, default=str))
@@ -270,6 +268,7 @@ class CrawlOrchestrator:
                 file=sys.stderr,
             )
         return payload
+
 
 def main() -> None:
     """CLI entrypoint for running the crawler orchestrator."""
@@ -292,6 +291,7 @@ def main() -> None:
             f"Available IDs: {', '.join(CrawlOrchestrator.available_ids)}"
         ),
     )
+
     def parse_jobs(value: str) -> int:
         try:
             jobs = int(value)
@@ -300,14 +300,16 @@ def main() -> None:
         if jobs <= 0:
             raise argparse.ArgumentTypeError("jobs must be a positive integer")
         return jobs
+
     parser.add_argument(
         "-j",
         "--jobs",
         type=parse_jobs,
         default=4,
         help="Maximum number of crawler jobs to run in parallel. Use 1 for sequential mode. "
-             "(default: 4).",
+        "(default: 4).",
     )
+
     def parse_bool(value: str) -> bool:
         normalized = value.strip().lower()
         if normalized in {"1", "true", "t", "yes", "y", "on"}:
@@ -317,19 +319,22 @@ def main() -> None:
         raise argparse.ArgumentTypeError(
             "expected a truthy or falsy value: true/false, yes/no, on/off, 1/0"
         )
+
     parser.add_argument(
         "--headless",
         type=parse_bool,
         default=True,
         help="Run Camoucat headless. Accepts true/false. (default: true).",
     )
+
     def parse_geoip(value: str) -> str:
         return str(ip_address(value))
+
     parser.add_argument(
         "--geoip",
         type=parse_geoip,
         help="Public exit IP for Camoucat GeoIP spoofing without a proxy. "
-             "Requires poetry install --with geoip.",
+        "Requires poetry install --with geoip.",
     )
     args = parser.parse_args()
 
@@ -337,7 +342,6 @@ def main() -> None:
         re.compile(args.crawler_filter)
     except re.error as exc:
         parser.error(f"Invalid --crawler-filter regex: {exc}")
-
 
     orchestrator = CrawlOrchestrator(
         crawler_filter=args.crawler_filter,
