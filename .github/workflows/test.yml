@@ -35,9 +35,27 @@ jobs:
       - name: Install dependencies
         run: poetry sync --no-interaction --with=test --extras=dedupe --extras=ocr
       - name: Run Ruff lint
-        run: poetry run ruff check src test
+        id: ruff-lint
+        continue-on-error: true
+        run: |
+          printf '%s\n' "## Ruff" "### Lint" '```text' >> "$GITHUB_STEP_SUMMARY"
+          set +e
+          poetry run ruff check src test 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          ruff_exit=${PIPESTATUS[0]}
+          set -e
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          exit "$ruff_exit"
       - name: Check Ruff formatting
-        run: poetry run ruff format --check src
+        id: ruff-format
+        continue-on-error: true
+        run: |
+          printf '%s\n' "### Format" '```text' >> "$GITHUB_STEP_SUMMARY"
+          set +e
+          poetry run ruff format --check src 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          ruff_exit=${PIPESTATUS[0]}
+          set -e
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          exit "$ruff_exit"
       # Camoufox anti-fingerprint: WebCodecs H.264 needs the system libavcodec
       - name: Install FFmpeg libavcodec
         uses: ./.github/actions/install-libavcodec
@@ -55,6 +73,9 @@ jobs:
           --cov=src
           --cov-report=html:reports/coverage-html
           --cov-report=markdown:reports/coverage.md
+      - name: Add pytest section
+        if: ${{ always() && hashFiles('reports/pytest.xml') != '' }}
+        run: echo "## Pytest" >> "$GITHUB_STEP_SUMMARY"
       - name: Add pytest summary
         if: ${{ always() && hashFiles('reports/pytest.xml') != '' }}
         uses: test-summary/action@v2
@@ -74,3 +95,6 @@ jobs:
           name: coverage
           path: reports/coverage-html
           if-no-files-found: warn
+      - name: Fail on Ruff errors
+        if: ${{ steps.ruff-lint.outcome == 'failure' || steps.ruff-format.outcome == 'failure' }}
+        run: exit 1
