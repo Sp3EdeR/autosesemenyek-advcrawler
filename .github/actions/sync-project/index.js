@@ -4,44 +4,61 @@ const { readFile, writeFile, appendFile } = require('node:fs/promises');
 const notesHeader = '<!-- Ide írhatsz saját kommenteket, a vonal fölé. -->\n\n';
 const notesDivider = [20, 21, 19].map(length => '_'.repeat(length)).join('  ');
 const notesBoundary = new RegExp(`^${notesDivider}\\r?$`, 'm');
-const calendarSheet = 'https://docs.google.com/spreadsheets/d/'
+const sheetUrl = 'https://docs.google.com/spreadsheets/d/'
   + '1ql2OTNJQ-6hbAz59UTB2rVH6Y6Xvm4LM9THtP5Imprw';
-const calendarNote = '### Ehhez a bejegyzéshez már szerepel egy előzetes esemény '
-  + `[a táblázatban](${calendarSheet}/edit).\n\n---\n\n`;
-const calendarLinkIcon = '🔗';
+const sheetNote = '### Ehhez a bejegyzéshez már szerepel egy előzetes esemény '
+  + `[a táblázatban](${sheetUrl}/edit).\n\n---\n\n`;
 
-/** Insert the note below the divider without regenerating the existing description. */
-function addCalendarNote(body) {
-  const boundary = body.search(notesBoundary);
-  const start = boundary < 0 ? 0 : boundary + notesDivider.length;
-  const rest = body.slice(start);
-  const generated = rest.trimStart().replace(/\r\n/g, '\n');
-  if (generated.startsWith(calendarNote.trimEnd()))
-    return body;
-  if (boundary < 0)
-    return calendarNote + body;
-  return `${body.slice(0, start)}\n\n${calendarNote}${rest.replace(/^(?:\r?\n){1,2}/, '')}`;
-}
-
-/** Fetch non-empty summaries as written, preserving case and whitespace for exact matches. */
-async function fetchCalendarSummaries() {
+/** Fetch spreadsheet events, preserving summary text for exact matches. */
+async function fetchSheetEvents() {
   // Strip the Google Visualization response wrapper before parsing JSON.
   const stripGoogleResponse = raw => raw.replace(/^[^\(]*?setResponse\(|\);?\s*$/g, '');
 
   const response = await fetch(
-    `${calendarSheet}/gviz/tq?tqx=out:json;version=0.6&headers=1&sheet=events`,
+    `${sheetUrl}/gviz/tq?tqx=out:json;version=0.6&headers=1&sheet=events`,
     { signal: AbortSignal.timeout(3000) }
   );
   if (!response.ok)
-    throw new Error(`Calendar spreadsheet HTTP ${response.status}`);
+    throw new Error(`Event spreadsheet HTTP ${response.status}`);
   const { status, table, errors } = JSON.parse(stripGoogleResponse(await response.text()));
   if (status !== 'ok')
-    throw new Error(`Calendar spreadsheet query failed: ${JSON.stringify(errors ?? status)}`);
-  const summaryColumn = table.cols.findIndex(column => column.label === 'summary');
-  if (summaryColumn < 0)
-    throw new Error('Calendar spreadsheet is missing the summary column.');
-  return new Set(table.rows.map(row => row.c[summaryColumn]?.v)
-    .filter(summary => typeof summary === 'string' && summary.length > 0));
+    throw new Error(`Event spreadsheet query failed: ${JSON.stringify(errors ?? status)}`);
+  const columns = Object.fromEntries(
+    ['summary', 'dtstart', 'dtend', 'location', 'url', 'comment']
+      .map(label => [label, table.cols.findIndex(column => column.label === label)])
+  );
+  for (const [name, index] of Object.entries(columns))
+    if (index < 0)
+      throw new Error(`Event spreadsheet is missing the ${name} column.`);
+  const importedIds = new Set();
+  return table.rows.flatMap(row => {
+    const cells = row.c ?? [];
+    const value = name => cells[columns[name]]?.v;
+    if (!cells.some(cell => cell?.v != null && cell?.v !== ''))
+      return [];
+    const summary = value('summary');
+    if (typeof summary !== 'string' || !summary.trim())
+      throw new Error('Spreadsheet event requires a summary.');
+    const dtstart = sheetDate(value('dtstart'));
+    if (!dtstart)
+      throw new Error(`Spreadsheet event ${summary} requires a valid start date.`);
+    const event = {
+      summary,
+      dtstart,
+      dtend: sheetDate(value('dtend')),
+      location: typeof value('location') === 'string' ? value('location') : null,
+      url: typeof value('url') === 'string' ? value('url') : null,
+      comment: typeof value('comment') === 'string' ? value('comment') : null,
+      src_id: 'sheet',
+    };
+    const id = sheetEventId(event);
+    if (importedIds.has(id))
+      throw new Error(
+        `Duplicate spreadsheet event "${event.summary}" on ${event.dtstart}.`
+      );
+    importedIds.add(id);
+    return [{ ...event, id, body: sheetDescription(event, id) }];
+  });
 }
 
 /** Normalize identity text without depending on punctuation, accents or spacing. */
@@ -61,11 +78,33 @@ function dateOnly(value) {
   return parsed.toISOString().slice(0, 10) !== day ? null : day;
 }
 
+/** Convert Google Visualization Date(...) values to local calendar dates. */
+function sheetDate(value) {
+  if (typeof value !== 'string')
+    return null;
+  const direct = dateOnly(value);
+  if (direct)
+    return direct;
+  const match = value.match(/^Date\((\d{4}),(\d{1,2}),(\d{1,2})(?:,\d+){0,4}\)$/);
+  if (!match)
+    return null;
+  const [, year, month, day] = match;
+  if (Number(month) > 11)
+    return null;
+  const date = `${year}-${String(Number(month) + 1).padStart(2, '0')}`
+    + `-${day.padStart(2, '0')}`;
+  return dateOnly(date);
+}
+
 /** Optional invalid end dates fall back to the start, as they do in project fields. */
 function expired(start, end, cutoff) {
   const endTime = dateOnly(end) ? Date.parse(end) : NaN;
   const time = Number.isNaN(endTime) ? Date.parse(start) : endTime;
   return time <= cutoff;
+}
+
+function futureSheetEvent(event, today) {
+  return dateOnly(event.dtstart) >= today || dateOnly(event.dtend) >= today;
 }
 
 /** Hash only identity fields; adding sources or changing event times keeps the ID. */
@@ -75,6 +114,12 @@ function eventId(event) {
       dateOnly(event.dtstart),
       normalize(event.location || '')
     ];
+  return `event-v1-${createHash('sha256').update(JSON.stringify(identity)).digest('hex')}`;
+}
+
+/** Spreadsheet events keep their identity when location or source changes. */
+function sheetEventId(event) {
+  const identity = ['sheet', normalize(event.summary), event.dtstart];
   return `event-v1-${createHash('sha256').update(JSON.stringify(identity)).digest('hex')}`;
 }
 
@@ -104,6 +149,8 @@ function linkTarget(value) {
 
 /** Convert common crawler HTML, preserving existing Markdown and Unicode text. */
 function markdown(value = '') {
+  if (typeof value !== 'string')
+    return '';
   return decodeEntities(value
     .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
     .replace(/<a\b[^>]*href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>([\s\S]*?)<\/a>/gi,
@@ -123,8 +170,8 @@ function markdown(value = '') {
   ).replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-/** Render the generated calendar note, source links, descriptive text and metadata. */
-function description(event, id, hasCalendarLink) {
+/** Render the generated sheet note, source links, descriptive text and metadata. */
+function description(event, id, hasSheetNote = false) {
   const links = `${event.url || ''}\n${event.urls || ''}`;
   const urls = [...new Set(links.match(/https?:\/\/[^\s<>"']+/g) || [])];
   const sections = urls.map(url => linkTarget(url)).filter(Boolean).map(url => `- <${url}>`);
@@ -137,16 +184,38 @@ function description(event, id, hasCalendarLink) {
   for (const [label, value] of metadata)
     if (value)
       sections.push(`**${label}:** ${markdown(value)}\n`);
-  sections.push(`<!-- sync-project:${id} -->`);
-  const note = hasCalendarLink ? calendarNote : '';
+  if (id)
+    sections.push(`<!-- sync-project:${id} -->`);
+  const note = hasSheetNote ? sheetNote : '';
   return `${notesHeader}${notesDivider}\n\n${note}${sections.join('\n').trim()}`;
 }
 
+/** Render spreadsheet values below the editable notes section. */
+function sheetDescription(event, id) {
+  const sections = [];
+  const source = event.url ? linkTarget(event.url) : null;
+  if (source)
+    sections.push(`Forrás: ${source}`);
+  const comment = markdown(event.comment);
+  if (comment)
+    sections.push(comment);
+  sections.push(`<!-- sync-project:${id} -->`);
+  return `${notesHeader}${notesDivider}\n\n${sheetNote}${sections.join('\n\n')}`;
+}
+
+/** Returns a feed event's identity ID, using the Title and Start fields. */
+function feedIdentity(event) {
+  const start = dateOnly(event.dtstart);
+  if (typeof event.summary !== 'string' || !start)
+    return null;
+  return JSON.stringify([event.summary, start]);
+}
+
 /** Validate the complete snapshot before performing any project mutations. */
-function loadEvents(raw, calendarSummaries = new Set()) {
+function loadEvents(raw) {
   if (!Array.isArray(raw))
     throw new Error('Events JSON must contain an array.');
-  return raw.flatMap(group => Object.entries(group).map(([src_id, payload]) => {
+  const events = raw.flatMap(group => Object.entries(group).map(([src_id, payload]) => {
     const event = { ...payload, src_id };
     const google = src_id === 'google_evt';
     const missingSummary = event.summary == null ||
@@ -157,15 +226,27 @@ function loadEvents(raw, calendarSummaries = new Set()) {
         (!google || !missingStart) && !dateOnly(event.dtstart))
       throw new Error(`Event ${src_id} requires a title and valid start date.`);
     const id = eventId(event);
-    const hasCalendarLink = !missingSummary && calendarSummaries.has(event.summary);
     return {
       ...event,
       summary: missingSummary ? 'Untitled Google event' : event.summary,
       id,
-      hasCalendarLink,
-      body: description(event, id, hasCalendarLink)
+      body: description(event, id)
     };
   }));
+
+  // Fail when the feed contains duplicate events - same Title and Start date.
+  // This would cause errors with event identity indexing later on.
+  const identities = new Set();
+  for (const event of events) {
+    const identity = feedIdentity(event);
+    if (!identity)
+      continue;
+    if (identities.has(identity))
+      throw new Error(`Duplicate feed event "${event.summary}" on ${dateOnly(event.dtstart)}.`);
+    identities.add(identity);
+  }
+
+  return events;
 }
 
 /** GraphQL transport fails loudly on HTTP errors and partial GraphQL responses. */
@@ -200,18 +281,18 @@ async function pages(api, query, variables, connection) {
   return nodes;
 }
 
-/** Validate the user-configured schema, including all three required status options. */
+/** Validate the user-configured schema, including all required status options. */
 function validateFields(fields) {
   const result = {};
   for (const [name, type] of Object.entries({ Start: 'DATE', End: 'DATE', Location: 'TEXT',
-    ID: 'TEXT', 'Calendar Link': 'TEXT', Status: 'SINGLE_SELECT' })) {
+    ID: 'TEXT', Status: 'SINGLE_SELECT' })) {
     const field = fields.find(value => value.name === name);
     if (field?.dataType !== type)
       throw new Error(`Project needs ${name} with type ${type}.`);
     result[name] = field;
   }
   result.statuses = {};
-  for (const name of ['Todo', 'Old', 'Done']) {
+  for (const name of ['Todo', 'Old', 'Prepublished', 'Done']) {
     const option = result.Status.options.find(value => value.name === name);
     if (!option)
       throw new Error(`Status needs an option named ${name}.`);
@@ -310,9 +391,7 @@ class MutationBuilder {
   }
 }
 
-/** Sync feed-managed drafts and backfill calendar links on matching active drafts. */
-async function sync(api, owner, number, events, calendarSummaries = new Set()) {
-  // Fetch the project ID for the given owner and project number.
+async function fetchProject(api, owner, number) {
   const data = await api(
     `query Project($owner: String!, $number: Int!) {
       repositoryOwner(login: $owner) {
@@ -326,7 +405,10 @@ async function sync(api, owner, number, events, calendarSummaries = new Set()) {
   if (!project)
     throw new Error(`Project ${owner}/${number} not found or not accessible.`);
   console.log(`Found project ${owner}/${number}.`);
-  // Fetch and validate the project fields.
+  return project;
+}
+
+async function fetchFields(api, project) {
   const fields = validateFields(await pages(
     api,
     `query Fields($project: ID!, $cursor: String) {
@@ -344,7 +426,10 @@ async function sync(api, owner, number, events, calendarSummaries = new Set()) {
     value => value.node.fields
   ));
   console.log(`Verified the project's fields.`);
-  // Fetch the existing project items.
+  return fields;
+}
+
+async function fetchItems(api, project) {
   const items = await pages(
     api,
     `query Items($project: ID!, $cursor: String) {
@@ -359,9 +444,6 @@ async function sync(api, owner, number, events, calendarSummaries = new Set()) {
             location: fieldValueByName(name: "Location") {
               ... on ProjectV2ItemFieldTextValue { text }
             }
-            calendarLink: fieldValueByName(name: "Calendar Link") {
-              ... on ProjectV2ItemFieldTextValue { text }
-            }
             status: fieldValueByName(name: "Status") {
               ... on ProjectV2ItemFieldSingleSelectValue { name }
             }
@@ -374,8 +456,12 @@ async function sync(api, owner, number, events, calendarSummaries = new Set()) {
     value => value.node.items
   );
   console.log(`Fetched ${items.length} project item(s).`);
-  // Map existing project items by their managed ID for quick lookup.
+  return items;
+}
+
+function indexItems(items) {
   const existing = new Map();
+  const assignedIds = new WeakMap();
   for (const item of items) {
     if (item.isArchived || item.content?.__typename !== 'DraftIssue')
       continue;
@@ -386,118 +472,233 @@ async function sync(api, owner, number, events, calendarSummaries = new Set()) {
     if (existing.has(id))
       throw new Error(`Duplicate managed project ID: ${id}`);
     existing.set(id, item);
+    assignedIds.set(item, id);
   }
+  return { existing, assignedIds };
+}
 
-  const mutations = new MutationBuilder(api, project, fields);
-  const handledItems = new Set();
+function groupSheetEvents(sheetEvents) {
+  const sheetEventsBySummary = new Map();
+  for (const event of sheetEvents) {
+    const matches = sheetEventsBySummary.get(event.summary) ?? [];
+    matches.push(event);
+    sheetEventsBySummary.set(event.summary, matches);
+  }
+  return sheetEventsBySummary;
+}
 
-  // Unique events
+function prepareEvents(events, sheetEvents, now) {
+  sheetEvents = sheetEvents.filter(event =>
+    futureSheetEvent(event, new Date(now).toISOString().slice(0, 10)));
+  const sheetEventsBySummary = groupSheetEvents(sheetEvents);
+  const feedEvents = events.map(event => {
+    const hasSheetEvent = sheetEventsBySummary.has(event.summary);
+    return {
+      ...event,
+      hasSheetEvent,
+      body: description(event, event.id, hasSheetEvent),
+    };
+  });
+  const feedSummaries = new Set(feedEvents.map(event => event.summary));
+  const sheetOnlyEvents = sheetEvents.filter(event => !feedSummaries.has(event.summary));
+  events = [...feedEvents, ...sheetOnlyEvents];
+
+  // Unique events.
   const seen = new Set();
   for (const event of events) {
     if (seen.has(event.id))
       throw new Error(`Duplicate input event ID: ${event.id}`);
     seen.add(event.id);
   }
-  const cutoff = Date.now() - 14 * 24 * 60 * 60 * 1000;
+  const cutoff = now - 14 * 24 * 60 * 60 * 1000;
   events = events.filter(event => !expired(event.dtstart, event.dtend, cutoff));
+  return { events, sheetEventsBySummary, seen, cutoff };
+}
 
-  // Delete expired project items.
+function deleteExpiredItems(mutations, existing, cutoff) {
   let deleted = 0;
   for (const [id, item] of existing) {
     if (expired(item.start?.date, item.end?.date, cutoff)) {
       mutations.delete(item.id);
-      handledItems.add(item.id);
       existing.delete(id);
       deleted++;
     }
   }
+  return deleted;
+}
 
-  // Create new project items for fresh events.
-  const freshEvents = events.filter(event => !existing.has(event.id));
-  for (const event of freshEvents)
-    mutations.create(event);
+function indexFeedItems(existing) {
+  const existingByFeedIdentity = new Map();
+  for (const item of existing.values()) {
+    const identity = feedIdentity({
+      summary: item.content.title,
+      dtstart: item.start?.date,
+    });
+    if (!identity)
+      continue;
+    if (existingByFeedIdentity.has(identity))
+      throw new Error(
+        `Duplicate project feed event "${item.content.title}" on ${item.start.date}.`
+      );
+    existingByFeedIdentity.set(identity, item);
+  }
+  return existingByFeedIdentity;
+}
+
+function matchItems(events, existing, sheetEventsBySummary) {
+  const existingByFeedIdentity = indexFeedItems(existing);
+  const matched = new Map();
+  const claimed = new Set();
+  for (const event of events) {
+    let item = existing.get(event.id);
+    // Match by feed identity (Title and Start date) if not found by ID.
+    if (!item && event.src_id !== 'sheet')
+      item = existingByFeedIdentity.get(feedIdentity(event));
+    // If still not found, try to match by summary.
+    if (!item && event.src_id !== 'sheet' && event.hasSheetEvent) {
+      const sheetMatches = (sheetEventsBySummary.get(event.summary) ?? []).filter(value =>
+        value.dtstart === dateOnly(event.dtstart) &&
+        existing.has(value.id)
+      );
+      if (sheetMatches.length === 1)
+        item = existing.get(sheetMatches[0].id);
+    }
+    if (item && !claimed.has(item.id)) {
+      matched.set(event.id, item);
+      claimed.add(item.id);
+    }
+  }
+  return { matched, claimed };
+}
+
+async function createItems(mutations, events, matched, sheetEventsBySummary, deleted) {
+  const freshEvents = events.filter(event => !matched.has(event.id));
+  const creationIds = new Map();
+  for (const event of freshEvents) {
+    const sheetMatches = (sheetEventsBySummary.get(event.summary) ?? []).filter(
+      value => value.dtstart === dateOnly(event.dtstart)
+    );
+    const assignedId = event.src_id === 'sheet' ? event.id
+      : !event.hasSheetEvent ? event.id
+        : sheetMatches.length === 1 ? sheetMatches[0].id : null;
+    creationIds.set(event.id, assignedId);
+    mutations.create(event.src_id === 'sheet' || !event.hasSheetEvent ? event : {
+      ...event,
+      body: description(event, assignedId, true),
+    });
+  }
   // Deletions are queued first, so their results precede the creation results.
   console.log(`Deleting ${deleted} expired & creating ${freshEvents.length} new event(s).`);
   const created = (await mutations.run()).slice(deleted); // < MUTATION HERE
   const newItems = new Map(freshEvents.map((event, index) =>
     [event.id, created[index].projectItem]));
+  return { creationIds, newItems };
+}
 
-  // Process each event, creating or updating project items as necessary.
+function statusFor(event, item, fresh, unfinished) {
+  const oldStatus = item?.status?.name ?? null;
+  const prepublished = event.src_id === 'sheet' || event.hasSheetEvent;
+  if (oldStatus === 'Done')
+    return { oldStatus, newStatus: 'Done' };
+  if (prepublished)
+    return { oldStatus, newStatus: 'Prepublished' };
+  if (fresh || unfinished || oldStatus === 'Old')
+    return { oldStatus, newStatus: 'Todo' };
+  return { oldStatus, newStatus: oldStatus };
+}
+
+function updateItem(mutations, fields, event, item, assignedIds, fresh) {
+  const unfinished = item && !item.eventId?.text && !item.status?.name;
+  if (!fresh) {
+    const { id, title, body } = item.content;
+    const boundary = body?.search(notesBoundary) ?? -1;
+    const generatedBody = event.src_id === 'sheet'
+      ? event.body : description(event, assignedIds.get(item), event.hasSheetEvent);
+    const nextBody = boundary < 0 ? generatedBody
+      : body.slice(0, boundary) + generatedBody.slice(notesHeader.length);
+    if (title !== event.summary || body !== nextBody)
+      mutations.refresh(id, event.summary, nextBody);
+  }
+  const { oldStatus, newStatus } = statusFor(event, item, fresh, unfinished);
+  if (newStatus !== oldStatus && newStatus !== null)
+    mutations.setField(item.id, 'Status',
+      { singleSelectOptionId: fields.statuses[newStatus] });
+  if (fresh && assignedIds.has(item))
+    mutations.setField(item.id, 'ID', { text: assignedIds.get(item) });
+  const start = dateOnly(event.dtstart);
+  if ((item.start?.date || null) !== start)
+    mutations.setField(item.id, 'Start', start ? { date: start } : null);
+  const end = dateOnly(event.dtend);
+  if ((item.end?.date || null) !== end)
+    mutations.setField(item.id, 'End', end ? { date: end } : null);
+  const location = event.location || null;
+  if ((item.location?.text || null) !== location)
+    mutations.setField(item.id, 'Location', location ? { text: location } : null);
+  return { oldStatus, newStatus };
+}
+
+function updateItems(mutations, fields, events, matched, newItems, creationIds, assignedIds) {
   const report = { events: [] };
   for (const event of events) {
-    // Check if the event already has a corresponding project item.
-    let item = existing.get(event.id);
+    let item = matched.get(event.id);
     const fresh = !item;
-    const unfinished = item && !item.eventId?.text && !item.status?.name;
     if (fresh) {
       item = newItems.get(event.id);
-    } else {
-      handledItems.add(item.id);
-      const { id, title, body } = item.content;
-      const boundary = body?.search(notesBoundary) ?? -1;
-      const nextBody = boundary < 0 ? event.body
-        : body.slice(0, boundary) + event.body.slice(notesHeader.length);
-      if (title !== event.summary || body !== nextBody)
-        mutations.refresh(id, event.summary, nextBody);
+      const assignedId = creationIds.get(event.id);
+      if (assignedId)
+        assignedIds.set(item, assignedId);
     }
-    // Body markers recover drafts if creation succeeds but a later batch fails.
-    if (fresh || unfinished || item.status?.name === 'Old')
-      mutations.setField(item.id, 'Status', { singleSelectOptionId: fields.statuses.Todo });
-    if (item.eventId?.text !== event.id)
-      mutations.setField(item.id, 'ID', { text: event.id });
-    const start = dateOnly(event.dtstart);
-    if ((item.start?.date || null) !== start)
-      mutations.setField(item.id, 'Start', start ? { date: start } : null);
-    const end = dateOnly(event.dtend);
-    if ((item.end?.date || null) !== end)
-      mutations.setField(item.id, 'End', end ? { date: end } : null);
-    const location = event.location || null;
-    if ((item.location?.text || null) !== location)
-      mutations.setField(item.id, 'Location', location ? { text: location } : null);
-    const calendarLink = event.hasCalendarLink ? calendarLinkIcon : null;
-    if ((item.calendarLink?.text || null) !== calendarLink)
-      mutations.setField(item.id, 'Calendar Link', calendarLink ? { text: calendarLink } : null);
-
-    // Create a report file
-    const oldStatus = item?.status?.name ?? null;
-    const newStatus = fresh || unfinished || oldStatus === 'Old' ? 'Todo' : oldStatus;
-    report.events.push({
-      event_id: event.id,
-      item_id: item.id,
-      item_database_id: item.fullDatabaseId,
-      summary: event.summary,
-      start: event.dtstart,
-      end: dateOnly(event.dtend),
-      location: event.location || null,
-      is_new: fresh,
-      old_status: oldStatus,
-      new_status: newStatus
-    });
+    const status = updateItem(mutations, fields, event, item, assignedIds, fresh);
+    if (event.src_id !== 'sheet')
+      report.events.push({
+        event_id: assignedIds.get(item),
+        item_id: item.id,
+        item_database_id: item.fullDatabaseId,
+        summary: event.summary,
+        start: event.dtstart,
+        end: dateOnly(event.dtend),
+        location: event.location || null,
+        is_new: fresh,
+        old_status: status.oldStatus,
+        new_status: status.newStatus
+      });
   }
+  return report;
+}
 
-  // Mark absent Todo items as Old.
+function markAbsentItems(mutations, fields, existing, seen, claimed) {
   for (const [id, item] of existing) {
-    if (!seen.has(id) && item.status?.name === 'Todo')
-      mutations.setField(item.id, 'Status', { singleSelectOptionId: fields.statuses.Old });
-  }
-
-  // Update calendar links for existing drafts that match calendar summaries.
-  for (const item of items) {
-    if (item.isArchived || item.content?.__typename !== 'DraftIssue' ||
-        handledItems.has(item.id) || !calendarSummaries.has(item.content.title))
+    if (seen.has(id) || claimed.has(item.id))
       continue;
-    const { id, title, body } = item.content;
-    const nextBody = addCalendarNote(body ?? '');
-    if (body !== nextBody)
-      mutations.refresh(id, title, nextBody);
-    if (item.calendarLink?.text !== calendarLinkIcon)
-      mutations.setField(item.id, 'Calendar Link', { text: calendarLinkIcon });
+    const statusMap = { 'Todo': 'Old', 'Prepublished': 'Done' };
+    if (item.status?.name in statusMap)
+      mutations.setField(item.id, 'Status', {
+        singleSelectOptionId: fields.statuses[statusMap[item.status?.name]]
+      });
   }
+}
+
+/** Sync feed-managed and spreadsheet-only drafts. */
+async function sync(api, owner, number, events, sheetEvents = []) {
+  const project = await fetchProject(api, owner, number);
+  const fields = await fetchFields(api, project);
+  const items = await fetchItems(api, project);
+  const { existing, assignedIds } = indexItems(items);
+  const mutations = new MutationBuilder(api, project, fields);
+  const prepared = prepareEvents(events, sheetEvents, Date.now());
+  const deleted = deleteExpiredItems(mutations, existing, prepared.cutoff);
+  const { matched, claimed } = matchItems(
+    prepared.events, existing, prepared.sheetEventsBySummary);
+  const { creationIds, newItems } = await createItems(
+    mutations, prepared.events, matched, prepared.sheetEventsBySummary, deleted);
+  const report = updateItems(
+    mutations, fields, prepared.events, matched, newItems, creationIds, assignedIds);
+  markAbsentItems(mutations, fields, existing, prepared.seen, claimed);
 
   console.log(`Applying event data field mutations.`);
   await mutations.run(); // < MUTATION HERE
 
-  console.log(`Synced ${events.length} events, deleted ${deleted} expired items.`);
+  console.log(`Synced ${prepared.events.length} events, deleted ${deleted} expired items.`);
   return report;
 }
 
@@ -514,16 +715,17 @@ async function main() {
   if (!Number.isSafeInteger(number) || number < 1)
     throw new Error('Invalid project number.');
   const raw = JSON.parse(await readFile(input('events_file'), 'utf8'));
-  const calendarSummaries = await fetchCalendarSummaries();
-  const events = loadEvents(raw, calendarSummaries);
-  const report = await sync(client, input('project_owner'), number, events, calendarSummaries);
+  const sheetEvents = await fetchSheetEvents();
+  const events = loadEvents(raw);
+  const report = await sync(client, input('project_owner'), number, events, sheetEvents);
   const reportFile = input('report_file');
   await writeFile(reportFile, JSON.stringify(report, null, 2), 'utf8');
   await appendFile(process.env.GITHUB_OUTPUT, `report_file=${reportFile}\n`);
 }
 
-module.exports = { normalize, dateOnly, eventId, markdown, description, loadEvents,
-  fetchCalendarSummaries, createClient, validateFields, MutationBuilder, sync };
+module.exports = { normalize, dateOnly, sheetDate, futureSheetEvent,
+  sheetEventId, eventId, markdown, description, sheetDescription, loadEvents,
+  fetchSheetEvents, createClient, validateFields, MutationBuilder, sync };
 if (require.main === module) main().catch(error => {
   console.error(error);
   process.exitCode = 1;
