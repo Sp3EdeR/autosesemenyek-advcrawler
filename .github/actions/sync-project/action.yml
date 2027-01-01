@@ -1,9 +1,9 @@
 name: Sync events to GitHub Project
 description: >-
-  Sync managed event drafts and their statuses in the repository owner's GitHub Project.
-  Delete drafts that ended at least 14 days ago, falling back to their start if no valid end
-  is available. Use project dates for deletion and skip expired feed entries independently.
-  Leave archived and unrelated items untouched.
+  Sync managed feed events and future spreadsheet events to the repository owner's GitHub
+  Project. Mark spreadsheet matches as Prepublished and exclude spreadsheet-only creations
+  from the report. Preserve assigned event IDs. Delete project items that ended at least 14
+  days ago, falling back to their start date when no valid end date is available.
 inputs:
   events_file:
     description: Path to the events JSON file

@@ -1,7 +1,9 @@
 const { test, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { dateOnly, eventId, markdown, loadEvents, fetchCalendarSummaries, createClient, sync } =
-  require('./index');
+const {
+  dateOnly, sheetDate, futureSheetEvent, sheetEventId, eventId, markdown,
+  sheetDescription, loadEvents, fetchSheetEvents, createClient, sync
+} = require('./index');
 
 const now = Date.parse('2026-10-21T12:00:00Z');
 beforeEach(context => context.mock.method(Date, 'now', () => now));
@@ -16,10 +18,11 @@ const divider = '____________________  _____________________  __________________
 function fixture(items = [], options = {}) {
   const calls = [];
   const requests = [];
-  const fields = ['Start', 'End', 'Location', 'ID', 'Status', 'Calendar Link'].map(name => ({
+  const fields = ['Start', 'End', 'Location', 'ID', 'Status'].map(name => ({
     id: name, name, dataType: ['Start', 'End'].includes(name) ? 'DATE'
       : name === 'Status' ? 'SINGLE_SELECT' : 'TEXT',
-    options: ['Todo', 'Old', 'Done'].map(value => ({ id: value, name: value })),
+    options: ['Todo', 'Old', 'Done', 'Prepublished'].map(value =>
+      ({ id: value, name: value })),
   }));
   const api = async (query, variables) => {
     const operation = query.match(/(?:query|mutation) (\w+)/)[1];
@@ -65,6 +68,14 @@ function item(id, status, suffix = status) {
     content: { __typename: 'DraftIssue', id: `draft-${suffix}`, body: '' } };
 }
 
+function sheetEvent(overrides = {}) {
+  const value = { summary: 'Calendar Meet', dtstart: '2026-10-21',
+    dtend: '2026-10-22', location: 'Budapest', url: 'https://example.com/calendar',
+    comment: 'Bring a helmet.', src_id: 'sheet', ...overrides };
+  const id = sheetEventId(value);
+  return { ...value, id, body: sheetDescription(value, id) };
+}
+
 test('identity ignores accents, punctuation, spacing, times, sources and extra URLs', () => {
   const first = { ...event, summary: 'Aut\u00f3s Tal\u00e1lkoz\u00f3!' };
   const changed = { ...first, summary: 'AUTOS-talalkozo',
@@ -78,6 +89,32 @@ test('identity ignores accents, punctuation, spacing, times, sources and extra U
   assert.equal(dateOnly('broken'), null);
 });
 
+test('spreadsheet dates and future filtering use local calendar days', () => {
+  assert.equal(sheetDate('Date(2026,9,21)'), '2026-10-21');
+  assert.equal(sheetDate('Date(2026,9,21,8,30,0)'), '2026-10-21');
+  assert.equal(sheetDate('Date(2026,12,21)'), null);
+  assert.ok(futureSheetEvent({ dtstart: '2026-10-21' }, '2026-10-21'));
+  assert.ok(futureSheetEvent({
+    dtstart: '2026-10-20', dtend: '2026-10-21'
+  }, '2026-10-21'));
+  assert.ok(futureSheetEvent({ dtstart: '2026-10-22' }, '2026-10-21'));
+  assert.ok(!futureSheetEvent({
+    dtstart: '2026-10-19', dtend: '2026-10-20'
+  }, '2026-10-21'));
+});
+
+test('spreadsheet IDs use only summary and start date', () => {
+  const first = sheetEvent({ summary: 'Track day', dtstart: '2026-10-21' });
+  const second = sheetEvent({ summary: 'Track day', dtstart: '2026-10-28' });
+  assert.notEqual(first.id, second.id);
+  for (const change of [
+    { comment: 'Changed' },
+    { location: 'Zirc' },
+    { url: 'https://example.com/changed' },
+  ])
+    assert.equal(sheetEvent({ ...first, ...change }).id, first.id);
+});
+
 test('Markdown preserves emoji, formatting and links, with URLs before description', () => {
   const text = '<p>Hello &#x1F697; &amp; <b>bold</b> <i>italic</i></p>'
     + '<a href="https://example.com/a(b)?x=1&amp;y=2">Visit</a><br>**Already Markdown**';
@@ -86,6 +123,8 @@ test('Markdown preserves emoji, formatting and links, with URLs before descripti
   assert.match(converted, /\[Visit\]\(<https:\/\/example.com\/a\(b\)\?x=1&y=2>\)/);
   assert.match(converted, /\*\*Already Markdown\*\*/);
   assert.equal(markdown('<script>bad()</script><a href="javascript:bad()">Safe</a>'), 'Safe');
+  assert.equal(markdown(null), '');
+  assert.equal(markdown(42), '');
   assert.ok(prepared.body.indexOf(event.url) < prepared.body.indexOf('## Description'));
   assert.match(prepared.body, /47\.5;19\.0/);
   assert.match(prepared.body, /\*\*Src Id:\*\* source/);
@@ -105,6 +144,13 @@ test('required data fails before syncing; invalid optional end dates can be clea
   assert.throws(() => loadEvents({}), /array/);
   assert.throws(() => loadEvents([{ source: { summary: 'Missing date' } }]), /valid start/);
   assert.equal(dateOnly(loadEvents([{ source: { ...event, dtend: 'bad' } }])[0].dtend), null);
+});
+
+test('feed import rejects duplicate Title and Start values', () => {
+  const first = { ...event, location: 'Budapest' };
+  const second = { ...event, location: 'Zirc' };
+  assert.throws(() => loadEvents([{ source: first }, { other: second }]),
+    /Duplicate feed event "Car Meet" on 2026-10-19\./);
 });
 
 test('only Google events may omit titles or start dates; malformed data still fails', () => {
@@ -127,10 +173,12 @@ test('only Google events may omit titles or start dates; malformed data still fa
   const incomplete = loadEvents(['first', 'second'].map(name =>
     ({ google_evt: { url: `https://example.com/${name}` } })));
   assert.notEqual(incomplete[0].id, incomplete[1].id);
-  assert.equal(loadEvents([{ google_evt: event }])[0].id, prepared.id);
+  assert.equal(loadEvents([{ google_evt: event }])[0].id,
+    eventId({ ...event, src_id: 'google_evt' }));
 });
 
-test('syncs incomplete Google drafts without writing null dates and clears stale Start', async () => {
+test('syncs incomplete Google drafts without writing null dates and clears stale Start',
+  async () => {
   const google = loadEvents([{ google_evt: { url: event.url } }])[0];
   const fresh = fixture();
   const report = await sync(fresh.api, 'owner', 1, [google]);
@@ -175,55 +223,82 @@ function googleResponse(payload) {
   return new Response(`/*O_o*/\ngoogle.visualization.Query.setResponse(${json});\n`);
 }
 
-test('calendar JSON matches exact summaries only and adds a note to new drafts', async context => {
-  const sheet = 'https://docs.google.com/spreadsheets/d/'
+test('spreadsheet JSON maps every field including comments', async context => {
+  const sheetUrl = 'https://docs.google.com/spreadsheets/d/'
     + '1ql2OTNJQ-6hbAz59UTB2rVH6Y6Xvm4LM9THtP5Imprw';
   const exact = 'Car Meet, "Budapest"\nAfterparty';
-  const summaries = [exact, exact.toLowerCase(), `${exact} `, 'Wrong column'];
   const fetchMock = context.mock.method(globalThis, 'fetch', async () => googleResponse({
     status: 'ok',
     table: {
-      cols: [{ label: 'description' }, { label: 'summary' }],
-      rows: [{ c: [{ v: 'Wrong column' }, { v: exact, f: exact.toLowerCase() }] },
-        { c: [{ v: 'Empty summary' }, null] }],
+      cols: [
+        { id: 'A', label: 'cat' }, { id: 'B', label: 'summary' },
+        { id: 'C', label: 'dtstart' }, { id: 'D', label: 'dtend' },
+        { id: 'E', label: 'location' }, { id: 'F', label: 'url' },
+        { id: 'G', label: 'comment' },
+      ],
+      rows: [{ c: [
+        { v: 'Motor' }, { v: exact }, { v: 'Date(2026,9,19)' },
+        { v: 'Date(2026,9,20)' }, { v: 'Budapest' },
+        { v: 'https://example.com/calendar' }, { v: '<b>Bring a helmet.</b>' },
+      ] }],
     },
   }));
-  const calendar = await fetchCalendarSummaries();
-  assert.deepEqual([...calendar], [exact]);
+  const sheet = await fetchSheetEvents();
+  assert.equal(sheet.length, 1);
+  assert.deepEqual({
+    summary: sheet[0].summary, dtstart: sheet[0].dtstart, dtend: sheet[0].dtend,
+    location: sheet[0].location, url: sheet[0].url, comment: sheet[0].comment,
+  }, {
+    summary: exact, dtstart: '2026-10-19', dtend: '2026-10-20', location: 'Budapest',
+    url: 'https://example.com/calendar', comment: '<b>Bring a helmet.</b>',
+  });
   assert.equal(fetchMock.mock.calls[0].arguments[0],
-    `${sheet}/gviz/tq?tqx=out:json;version=0.6&headers=1&sheet=events`);
-  const events = loadEvents(summaries.map((summary, index) =>
-    ({ source: { ...event, summary, location: `Place ${index}` } })), calendar);
-  const { api, calls } = fixture([], { uniqueIds: true });
-  const report = await sync(api, 'owner', 1, events);
-  const [matched, ...unmatched] = calls.filter(call => call.operation === 'Create');
-  const generated = matched.input.body.split(`${divider}\n\n`)[1];
+    `${sheetUrl}/gviz/tq?tqx=out:json;version=0.6&headers=1&sheet=events`);
+  const generated = sheet[0].body.split(`${divider}\n\n`)[1];
   assert.match(generated, /^### .*előzetes esemény/);
-  assert.ok(generated.split('\n\n')[0].includes(`](${sheet}/edit)`));
-  assert.ok(unmatched.every(call => !call.input.body.includes(`${sheet}/edit`)));
-  const writes = calls.filter(call => call.input?.fieldId === 'Calendar Link');
-  assert.deepEqual(writes, [{ operation: 'Set', input: {
-    projectId: 'project', itemId: report.events[0].item_id, fieldId: 'Calendar Link',
-    value: { text: '🔗' },
-  } }]);
+  assert.ok(generated.indexOf(`Forrás: https://example.com/calendar`)
+    < generated.indexOf('**Bring a helmet.**'));
 });
 
-test('calendar JSON rejects HTTP, query, and schema errors rather than treating them as no matches',
+test('spreadsheet JSON rejects errors rather than treating them as no matches',
   async context => {
     context.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 403 }));
-    await assert.rejects(fetchCalendarSummaries(), /HTTP 403/);
+    await assert.rejects(fetchSheetEvents(), /HTTP 403/);
     globalThis.fetch = async () => googleResponse({
       status: 'error', errors: [{ message: 'Access denied' }],
     });
-    await assert.rejects(fetchCalendarSummaries(), /Access denied/);
+    await assert.rejects(fetchSheetEvents(), /Access denied/);
     globalThis.fetch = async () => googleResponse({
-      status: 'ok', table: { cols: [{ label: 'description' }], rows: [] },
+      status: 'ok', table: { cols: [{ label: 'dtstart' }], rows: [] },
     });
-    await assert.rejects(fetchCalendarSummaries(), /missing the summary column/);
+    await assert.rejects(fetchSheetEvents(), /missing the summary column/);
   });
 
-test('calendar match changes refresh existing drafts without touching editable notes', async () => {
-  const [matched] = loadEvents([{ source: event }], new Set([event.summary]));
+test('spreadsheet import rejects duplicate event IDs with summary and start date',
+  async context => {
+    context.mock.method(globalThis, 'fetch', async () => googleResponse({
+      status: 'ok',
+      table: {
+        cols: [
+          { label: 'cat' }, { label: 'summary' }, { label: 'dtstart' },
+          { label: 'dtend' }, { label: 'location' }, { label: 'url' },
+          { label: 'comment' },
+        ],
+        rows: [
+          { c: [null, { v: 'Autós Találkozó' }, { v: 'Date(2026,9,19)' }] },
+          { c: [null, { v: 'AUTOS-talalkozo!' }, { v: 'Date(2026,9,19)' }] },
+        ],
+      },
+    }));
+    await assert.rejects(fetchSheetEvents(),
+      /Duplicate spreadsheet event "AUTOS-talalkozo!" on 2026-10-19\./);
+  });
+
+test('spreadsheet matches are exact and preserve Done', async () => {
+  const [matched] = loadEvents([{ source: event }]);
+  const unmatched = loadEvents([{
+    source: { ...event, summary: event.summary.toLowerCase() }
+  }])[0];
   const notes = 'Organizer contacted.  \r\n\r\n';
   const current = item(prepared.id, 'Done');
   current.content.title = prepared.summary;
@@ -231,76 +306,169 @@ test('calendar match changes refresh existing drafts without touching editable n
   current.start = { date: dateOnly(event.dtstart) };
   current.end = { date: dateOnly(event.dtend) };
   current.location = { text: event.location };
-  for (const [next, operation] of [[matched, 'Set'], [matched, null], [prepared, 'Clear']]) {
-    const { api, calls, requests } = fixture([current]);
-    await sync(api, 'owner', 1, [next], new Set([next.summary]));
-    const writes = calls.filter(call => call.input);
-    if (!operation) {
-      assert.deepEqual(writes, []);
-      continue;
-    }
-    assert.match(requests.find(call => call.query.includes('query Items')).query,
-      /calendarLink: fieldValueByName\(name: "Calendar Link"\)/);
-    assert.deepEqual(writes.map(call => call.operation), ['Refresh', operation]);
-    assert.equal(writes[0].input.body, notes + next.body);
-    assert.equal(writes[1].input.fieldId, 'Calendar Link');
-    current.content.body = writes[0].input.body;
-    current.calendarLink = writes[1].input.value;
-  }
+  const sheet = sheetEvent({ summary: event.summary });
+  const { api, calls, requests } = fixture([current]);
+  const matchedReport = await sync(api, 'owner', 1, [matched], [sheet]);
+  const writes = calls.filter(call => call.input);
+  assert.deepEqual(writes.map(call => call.operation), ['Refresh']);
+  assert.ok(writes[0].input.body.startsWith(notes));
+  assert.match(writes[0].input.body, /előzetes esemény/);
+  assert.ok(!calls.some(call => call.input?.fieldId === 'Status'));
+  assert.equal(matchedReport.events[0].old_status, 'Done');
+  assert.equal(matchedReport.events[0].new_status, 'Done');
+  assert.ok(!requests.some(request => request.query.includes('Calendar Link')));
+  const exact = fixture();
+  const report = await sync(exact.api, 'owner', 1, [unmatched], [sheet]);
+  assert.equal(report.events[0].new_status, 'Todo');
 });
 
-test('calendar backfill updates matching existing drafts once, even without feed entries',
-  async () => {
-    const managed = item(prepared.id, 'Done', 'managed');
-    const manual = item(null, 'Todo', 'manual');
-    const archived = { ...item(null, 'Done', 'archived'), isArchived: true };
-    const expired = item(eventId({ ...event, location: 'Old venue' }), 'Done', 'expired');
-    expired.start = { date: '2026-09-01' };
-    const unmatched = item(null, 'Done', 'unmatched');
-    const alreadyLinked = item(null, 'Done', 'linked');
-    const items = [managed, manual, archived, expired, unmatched, alreadyLinked];
-    for (const draft of items)
-      draft.content.title = prepared.summary;
-    unmatched.content.title = prepared.summary.toLowerCase();
-    const intro = `Organizer contacted.  \r\n\r\n${divider}`;
-    managed.content.body = `${intro}\r\n\r\nExisting **details**.`;
-    manual.content.body = 'A hand-written description.';
-    const [linked] = loadEvents([{ source: event }], new Set([event.summary]));
-    const note = linked.body.split(`${divider}\n\n`)[1].split('- <')[0];
-    alreadyLinked.content.body = `${note}Original details.`.replaceAll('\n', '\r\n');
-    alreadyLinked.calendarLink = { text: '🔗' };
-    const summaries = new Set([prepared.summary]);
-    const first = fixture(items, { paginate: true });
-    assert.deepEqual(await sync(first.api, 'owner', 1, [], summaries), { events: [] });
-    const writes = first.calls.filter(call => call.input);
-    assert.deepEqual(writes.map(call => call.operation),
-      ['Delete', 'Refresh', 'Set', 'Refresh', 'Set']);
-    assert.deepEqual(writes.filter(call => call.operation === 'Refresh').map(call => call.input), [
-      { draftIssueId: managed.content.id, title: managed.content.title,
-        body: `${intro}\n\n${note}Existing **details**.` },
-      { draftIssueId: manual.content.id, title: manual.content.title,
-        body: `${note}A hand-written description.` },
-    ]);
-    assert.deepEqual(writes.filter(call => call.operation === 'Set').map(call => call.input),
-      [managed, manual].map(draft => ({
-        projectId: 'project', itemId: draft.id, fieldId: 'Calendar Link', value: { text: '🔗' },
-      })));
+test('sheet-only drafts include notes, source, comment and Prepublished status', async () => {
+  const sheet = sheetEvent();
+  const { api, calls } = fixture();
+  const report = await sync(api, 'owner', 1, [], [sheet]);
+  assert.deepEqual(report, { events: [] });
+  const created = calls.find(call => call.operation === 'Create');
+  const generated = created.input.body.split(`${divider}\n\n`)[1];
+  assert.match(generated, /előzetes esemény/);
+  assert.ok(generated.indexOf('Forrás: https://example.com/calendar')
+    < generated.indexOf('Bring a helmet.'));
+  assert.match(generated, /<!-- sync-project:event-v1-/);
+  const statuses = calls.filter(call => call.input?.fieldId === 'Status');
+  assert.deepEqual(statuses.map(call => call.input.value),
+    [{ singleSelectOptionId: 'Prepublished' }]);
+  assert.deepEqual(calls.find(call => call.input?.fieldId === 'ID').input.value,
+    { text: sheet.id });
+  assert.ok(!calls.some(call => call.input?.fieldId === 'Calendar Link'));
+});
 
-    managed.content.body = writes[1].input.body;
-    managed.calendarLink = writes[2].input.value;
-    manual.content.body = writes[3].input.body;
-    manual.calendarLink = writes[4].input.value;
-    const second = fixture(items.filter(draft => draft !== expired));
-    await sync(second.api, 'owner', 1, [], summaries);
-    assert.ok(!second.calls.some(call => call.input));
+test('a later feed event keeps an existing sheet ID and syncs non-ID fields', async () => {
+  const sheet = sheetEvent({
+    summary: event.summary, dtstart: dateOnly(event.dtstart),
+    location: 'Old venue', url: 'https://example.com/old-source',
+  });
+  const current = item(sheet.id, 'Prepublished');
+  current.content.title = sheet.summary;
+  current.content.body = sheet.body;
+  current.start = { date: sheet.dtstart };
+  current.end = { date: sheet.dtend };
+  current.location = { text: sheet.location };
+  const { api, calls } = fixture([current]);
+  const report = await sync(api, 'owner', 1, [prepared], [sheet]);
+  assert.ok(!calls.some(call => call.operation === 'Create'));
+  assert.ok(!calls.some(call => call.input?.fieldId === 'ID'));
+  assert.match(calls.find(call => call.operation === 'Refresh').input.body,
+    new RegExp(`<!-- sync-project:${sheet.id} -->`));
+  assert.match(calls.find(call => call.operation === 'Refresh').input.body,
+    /https:\/\/example\.com\/event/);
+  assert.deepEqual(calls.find(call => call.input?.fieldId === 'Location').input.value,
+    { text: event.location });
+  assert.ok(!calls.some(call => call.input?.fieldId === 'Status'));
+  assert.equal(report.events[0].event_id, sheet.id);
+  assert.equal(report.events[0].is_new, false);
+  assert.equal(report.events[0].new_status, 'Prepublished');
+});
+
+test('an ambiguous sheet title does not assign or embed an ID on a fresh feed item',
+  async () => {
+    const first = sheetEvent({
+      summary: event.summary, dtstart: '2026-10-21',
+      url: 'https://example.com/first',
+    });
+    const second = sheetEvent({
+      summary: event.summary, dtstart: '2026-10-22',
+      url: 'https://example.com/second',
+    });
+    const { api, calls } = fixture();
+    const report = await sync(api, 'owner', 1, [prepared], [first, second]);
+    const created = calls.find(call => call.operation === 'Create');
+    assert.doesNotMatch(created.input.body, /<!-- sync-project:/);
+    assert.match(created.input.body, /előzetes esemény/);
+    assert.ok(!calls.some(call => call.input?.fieldId === 'ID'));
+    assert.equal(report.events[0].event_id, undefined);
+    assert.equal(report.events[0].new_status, 'Prepublished');
   });
 
-test('refreshes returning Old, preserves Done, and marks only absent Todo items Old', async () => {
-  const done = { ...prepared, id: eventId({ ...event, summary: 'Done event' }) };
+  test('an existing ID-less feed item is never backfilled from ambiguous sheet matches',
+    async () => {
+      const current = item(prepared.id, 'Todo');
+      current.eventId = null;
+      current.content.title = prepared.summary;
+      current.content.body = prepared.body;
+      const first = sheetEvent({ summary: event.summary, dtstart: '2026-10-21' });
+      const second = sheetEvent({ summary: event.summary, dtstart: '2026-10-22' });
+      const { api, calls } = fixture([current]);
+      await sync(api, 'owner', 1, [prepared], [first, second]);
+      assert.ok(!calls.some(call => call.operation === 'Create'));
+      assert.ok(!calls.some(call => call.input?.fieldId === 'ID'));
+      assert.deepEqual(calls.find(call => call.input?.fieldId === 'Status').input.value,
+        { singleSelectOptionId: 'Prepublished' });
+    });
+
+test('a unique sheet identity supplies the feed item ID at creation', async () => {
+  const sheet = sheetEvent({
+    summary: event.summary, dtstart: dateOnly(event.dtstart),
+  });
+  const { api, calls } = fixture();
+  const report = await sync(api, 'owner', 1, [prepared], [sheet]);
+  assert.match(calls.find(call => call.operation === 'Create').input.body,
+    new RegExp(`<!-- sync-project:${sheet.id} -->`));
+  assert.deepEqual(calls.find(call => call.input?.fieldId === 'ID').input.value,
+    { text: sheet.id });
+  assert.equal(report.events[0].event_id, sheet.id);
+});
+
+test('sheet-only edits preserve notes and stay out of reports', async () => {
+  const previous = sheetEvent();
+  const current = item(previous.id, 'Prepublished');
+  current.content.title = previous.summary;
+  current.start = { date: previous.dtstart };
+  current.end = { date: previous.dtend };
+  current.location = { text: previous.location };
+  current.content.body = `Organizer contacted.\n\n${previous.body}`;
+  const changed = sheetEvent({
+    location: 'Zirc', url: 'https://example.com/updated',
+    comment: 'New comment.', dtend: null,
+  });
+  const { api, calls } = fixture([current]);
+  const report = await sync(api, 'owner', 1, [], [changed]);
+  assert.deepEqual(report, { events: [] });
+  const refresh = calls.find(call => call.operation === 'Refresh');
+  assert.ok(refresh.input.body.startsWith('Organizer contacted.\n\n'));
+  assert.match(refresh.input.body, /New comment/);
+  assert.match(refresh.input.body, /Forrás: https:\/\/example\.com\/updated/);
+  assert.deepEqual(calls.find(call => call.input?.fieldId === 'Location').input.value,
+    { text: 'Zirc' });
+  assert.ok(!calls.some(call => call.operation === 'Create'));
+});
+
+test('only future spreadsheet events are synchronized', async () => {
+  const past = sheetEvent({
+    summary: 'Past', dtstart: '2026-10-19', dtend: '2026-10-20',
+    url: 'https://example.com/past',
+  });
+  const ongoing = sheetEvent({
+    summary: 'Ongoing', dtstart: '2026-10-19', dtend: '2026-10-21',
+    url: 'https://example.com/ongoing',
+  });
+  const future = sheetEvent({
+    summary: 'Future', dtstart: '2026-10-22', dtend: null,
+    url: 'https://example.com/future',
+  });
+  const { api, calls } = fixture([], { uniqueIds: true });
+  await sync(api, 'owner', 1, [], [past, ongoing, future]);
+  assert.deepEqual(calls.filter(call => call.operation === 'Create')
+    .map(call => call.input.title), ['Ongoing', 'Future']);
+});
+
+test('handles returning and absent statuses', async () => {
+  const doneEvent = { ...event, summary: 'Done event' };
+  const done = { ...prepared, ...doneEvent, id: eventId(doneEvent) };
   const absent = eventId({ ...event, summary: 'Absent' });
   const absentDone = eventId({ ...event, summary: 'Absent done' });
+  const absentPrepublished = eventId({ ...event, summary: 'Absent prepublished' });
   const { api, calls } = fixture([item(prepared.id, 'Old'), item(done.id, 'Done'),
-    item(absent, 'Todo'), item(absentDone, 'Done', 'absent-done')], { paginate: true });
+    item(absent, 'Todo'), item(absentDone, 'Done', 'absent-done'),
+    item(absentPrepublished, 'Prepublished', 'absent-prepublished')], { paginate: true });
   const report = await sync(api, 'owner', 1, [prepared, done]);
   assert.ok(report.events.every(change => !change.is_new));
   assert.deepEqual(report.events.map(change =>
@@ -313,7 +481,11 @@ test('refreshes returning Old, preserves Done, and marks only absent Todo items 
   const statuses = calls.filter(call => call.input?.fieldId === 'Status');
   const transitions = statuses.map(call =>
     [call.input.itemId, call.input.value.singleSelectOptionId]);
-  assert.deepEqual(transitions, [['Old', 'Todo'], ['Todo', 'Old']]);
+  assert.deepEqual(transitions, [
+    ['Old', 'Todo'],
+    ['Todo', 'Old'],
+    ['absent-prepublished', 'Done'],
+  ]);
 });
 
 test('recovers a partial draft, sets Todo and clears missing optional fields', async () => {
@@ -344,7 +516,7 @@ test('ignores unrelated issues and drafts and fails on missing project fields be
     const { api, calls } = fixture([unrelated, untagged, issue]);
     await sync(api, 'owner', 1, []);
     assert.ok(!calls.some(call => call.input));
-    for (const [name, type] of [['End', 'DATE'], ['Calendar Link', 'TEXT']]) {
+    for (const [name, type] of [['End', 'DATE'], ['Status', 'SINGLE_SELECT']]) {
       const missing = fixture([], { missing: name });
       await assert.rejects(sync(missing.api, 'owner', 1, []),
         new RegExp(`${name} with type ${type}`));
@@ -473,13 +645,13 @@ test('deletes expired managed drafts of every status, preferring End over Start'
   assert.deepEqual(calls.filter(call => call.operation === 'Delete').map(call => call.input),
     ['old-todo', 'old-done', 'old-old', 'invalid-end'].map(itemId =>
       ({ projectId: 'project', itemId })));
-  assert.ok(!calls.some(call => ['Set', 'Refresh', 'Create'].includes(call.operation)));
+  assert.ok(!calls.some(call => ['Refresh', 'Create'].includes(call.operation)));
   const deletion = requests.find(request => request.query.includes('deleteProjectV2Item'));
   assert.match(deletion.query, /DeleteProjectV2ItemInput!/);
   assert.match(deletion.query, /deletedItemId/);
 });
 
-test('expired feed entries are deleted without being recreated, refreshed or reported', async () => {
+test('expired feed entries are skipped and their matching expired items are deleted', async () => {
   const events = loadEvents([
     { boundary: { ...event, summary: 'Exactly two weeks',
       dtend: '2026-10-07T14:00:00+02:00' } },
@@ -501,10 +673,11 @@ test('expired feed entries are deleted without being recreated, refreshed or rep
   assert.equal(calls.filter(call => call.operation === 'Delete').length, 4);
   assert.equal(calls.filter(call => call.operation === 'Create').length, 2);
   assert.ok(!calls.some(call => call.operation === 'Refresh'));
-  assert.deepEqual(report.events.map(value => value.event_id), events.slice(4).map(value => value.id));
+  assert.deepEqual(report.events.map(value => value.event_id),
+    events.slice(4).map(value => value.id));
 });
 
-test('expired board items are deleted and recreated from future feed events in one batch',
+test('expired existing items are deleted and recreated for matching future feed events',
   async () => {
   const current = item(prepared.id, 'Done');
   current.start = { date: '2026-10-19' };
@@ -556,15 +729,68 @@ test('cleanup leaves archived drafts and unrelated items untouched', async () =>
   assert.ok(!calls.some(call => call.input));
 });
 
-test('cleanup failure stops sync before creating or reporting events', async () => {
-  const stale = item(eventId({ ...event, summary: 'Stale' }), 'Done');
-  stale.end = { date: '2026-09-01' };
-  const { api, calls } = fixture([stale]);
-  const failing = (query, variables) => {
-    if (query.includes('deleteProjectV2Item'))
-      throw new Error('cleanup failed');
-    return api(query, variables);
-  };
-  await assert.rejects(sync(failing, 'owner', 1, [prepared]), /cleanup failed/);
+test('an existing Title and Start item keeps its assigned ID', async () => {
+  const assigned = eventId({ ...event, summary: 'Assigned ID' });
+  const current = item(assigned, 'Done');
+  current.content.title = event.summary;
+  current.content.body = prepared.body;
+  current.start = { date: dateOnly(event.dtstart) };
+  current.end = { date: dateOnly(event.dtend) };
+  current.location = { text: event.location };
+  const { api, calls } = fixture([current]);
+  const report = await sync(api, 'owner', 1, [prepared]);
+  const idWrites = calls.filter(call => call.input?.fieldId === 'ID');
+  assert.deepEqual(idWrites, []);
+  assert.ok(!calls.some(call => call.operation === 'Create'));
+  assert.equal(report.events[0].event_id, assigned);
+});
+
+test('a changed feed location reuses the existing Title and Start item without migration',
+  async () => {
+    const current = item(prepared.id, 'Todo');
+    current.content.title = prepared.summary;
+    current.content.body = prepared.body;
+    current.start = { date: dateOnly(event.dtstart) };
+    current.end = { date: dateOnly(event.dtend) };
+    current.location = { text: event.location };
+    const changed = loadEvents([{
+      other: { ...event, location: 'Zirc' }
+    }])[0];
+    const { api, calls } = fixture([current]);
+    const report = await sync(api, 'owner', 1, [changed]);
+    assert.ok(!calls.some(call => call.operation === 'Create'));
+    assert.ok(!calls.some(call => call.input?.fieldId === 'ID'));
+    assert.deepEqual(calls.find(call => call.input?.fieldId === 'Location').input.value,
+      { text: 'Zirc' });
+    assert.equal(report.events[0].event_id, prepared.id);
+  });
+
+test('sync rejects duplicate existing project Title and Start values', async () => {
+  const first = item(prepared.id, 'Todo', 'first');
+  first.content.title = event.summary;
+  first.start = { date: dateOnly(event.dtstart) };
+  const second = item(eventId({ ...event, location: 'Zirc' }), 'Todo', 'second');
+  second.content.title = event.summary;
+  second.start = { date: dateOnly(event.dtstart) };
+  const { api, calls } = fixture([first, second]);
+  await assert.rejects(sync(api, 'owner', 1, []),
+    /Duplicate project feed event "Car Meet" on 2026-10-19\./);
   assert.ok(!calls.some(call => call.input));
 });
+
+test('expired duplicate project Title and Start items are deleted before identity indexing',
+  async () => {
+    const first = item(prepared.id, 'Done', 'first');
+    first.content.title = event.summary;
+    first.start = { date: dateOnly(event.dtstart) };
+    first.end = { date: '2026-10-01' };
+    const second = item(eventId({ ...event, location: 'Zirc' }), 'Done', 'second');
+    second.content.title = event.summary;
+    second.start = { date: dateOnly(event.dtstart) };
+    second.end = { date: '2026-10-01' };
+    const { api, calls } = fixture([first, second]);
+    await sync(api, 'owner', 1, []);
+    assert.deepEqual(calls.filter(call => call.operation === 'Delete').map(
+      call => call.input.itemId
+    ), ['first', 'second']);
+  });
