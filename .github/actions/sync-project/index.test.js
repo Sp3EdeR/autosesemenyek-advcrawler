@@ -183,7 +183,7 @@ test('syncs incomplete Google drafts without writing null dates and clears stale
   assert.ok(!('value' in start.input));
 });
 
-test('creates drafts with Todo and dates but no ID write or Assignees', async () => {
+test('creates feed drafts with a Project ID, Todo, and dates but no Assignees', async () => {
   const { api, calls, requests } = fixture();
   const report = await sync(api, 'owner', 1, [prepared]);
   assert.match(requests.find(({ query }) => query.includes('addProjectV2DraftIssue')).query,
@@ -197,12 +197,13 @@ test('creates drafts with Todo and dates but no ID write or Assignees', async ()
   assert.ok(created.input.body.startsWith(
     '<!-- Ide írhatsz saját kommenteket, a vonal fölé. -->\n\n'
     + `${divider}\n\n- <https://example.com/event>`));
-  assert.match(created.input.body, /<!-- sync-project:event-v1-/);
+  assert.doesNotMatch(created.input.body, /<!-- sync-project:/);
   const updates = calls.filter(call => call.operation === 'Set');
   assert.deepEqual(updates.map(call => call.input.fieldId),
-    ['Status', 'Start', 'End', 'Location']);
-  assert.deepEqual(updates.at(0).input.value, { singleSelectOptionId: 'Todo' });
-  assert.equal(updates[1].input.value.date, '2026-10-19');
+    ['ID', 'Status', 'Start', 'End', 'Location']);
+  assert.deepEqual(updates[0].input.value, { text: prepared.id });
+  assert.deepEqual(updates[1].input.value, { singleSelectOptionId: 'Todo' });
+  assert.equal(updates[2].input.value.date, '2026-10-19');
   assert.ok(!JSON.stringify(calls).includes('assignee'));
 });
 
@@ -322,7 +323,7 @@ test('sheet-only drafts include notes, source, comment and Prepublished status',
   assert.match(generated, /előzetes esemény/);
   assert.ok(generated.indexOf('Forrás: https://example.com/calendar')
     < generated.indexOf('Bring a helmet.'));
-  assert.match(generated, /<!-- sync-project:sheet-v1 -->/);
+  assert.doesNotMatch(generated, /<!-- sync-project:/);
   const statuses = calls.filter(call => call.input?.fieldId === 'Status');
   assert.deepEqual(statuses.map(call => call.input.value),
     [{ singleSelectOptionId: 'Prepublished' }]);
@@ -345,8 +346,8 @@ test('a later feed event keeps an existing sheet ID and syncs non-ID fields', as
   const report = await sync(api, 'owner', 1, [prepared], [sheet]);
   assert.ok(!calls.some(call => call.operation === 'Create'));
   assert.ok(!calls.some(call => call.input?.fieldId === 'ID'));
-  assert.match(calls.find(call => call.operation === 'Refresh').input.body,
-    new RegExp(`<!-- sync-project:${legacySheetId} -->`));
+  assert.doesNotMatch(calls.find(call => call.operation === 'Refresh').input.body,
+    /<!-- sync-project:/);
   assert.match(calls.find(call => call.operation === 'Refresh').input.body,
     /https:\/\/example\.com\/event/);
   assert.deepEqual(calls.find(call => call.input?.fieldId === 'Location').input.value,
@@ -370,26 +371,36 @@ test('a dated feed event matches only the same-title sheet row on its date',
     const { api, calls } = fixture([], { uniqueIds: true });
     const report = await sync(api, 'owner', 1, [prepared], [first, second]);
     const [feedCreated, sheetCreated] = calls.filter(call => call.operation === 'Create');
-    assert.match(feedCreated.input.body, /<!-- sync-project:sheet-v1 -->/);
+    assert.doesNotMatch(feedCreated.input.body, /<!-- sync-project:/);
     assert.match(feedCreated.input.body, /előzetes esemény/);
     assert.match(sheetCreated.input.body, /Forrás: https:\/\/example\.com\/second/);
     assert.deepEqual(calls.filter(call => call.input?.fieldId === 'Start')
       .map(call => call.input.value.date), [first.dtstart, second.dtstart]);
     assert.equal(report.events.length, 1);
-    assert.equal(report.events[0].event_id, undefined);
+    assert.equal(report.events[0].event_id, prepared.id);
+    assert.deepEqual(calls.filter(call => call.input?.fieldId === 'ID')
+      .map(call => [call.input.itemId, call.input.value.text]),
+    [[report.events[0].item_id, prepared.id]]);
     assert.equal(report.events[0].new_status, 'Prepublished');
   });
 
-test('a unique sheet match does not store an ID on a feed item', async () => {
+test('a sheet-matched feed draft gets the feed ID, Prepublished status, and sheet notice',
+  async () => {
   const sheet = sheetEvent({
     summary: event.summary, dtstart: dateOnly(event.dtstart),
   });
   const { api, calls } = fixture();
   const report = await sync(api, 'owner', 1, [prepared], [sheet]);
-  assert.match(calls.find(call => call.operation === 'Create').input.body,
-    /<!-- sync-project:sheet-v1 -->/);
-  assert.ok(!calls.some(call => call.input?.fieldId === 'ID'));
-  assert.equal(report.events[0].event_id, undefined);
+  const body = calls.find(call => call.operation === 'Create').input.body;
+  assert.match(body, /előzetes esemény.*\[a táblázatban\]/);
+  assert.doesNotMatch(body, /<!-- sync-project:/);
+  assert.deepEqual(calls.filter(call => ['ID', 'Status'].includes(call.input?.fieldId))
+    .map(call => [call.input.itemId, call.input.fieldId, call.input.value]), [
+    ['created', 'ID', { text: prepared.id }],
+    ['created', 'Status', { singleSelectOptionId: 'Prepublished' }],
+  ]);
+  assert.equal(report.events[0].event_id, prepared.id);
+  assert.equal(report.events[0].new_status, 'Prepublished');
 });
 
 test('a unique title does not match a sheet row with a different Start', async () => {
@@ -472,23 +483,41 @@ test('handles returning and absent statuses', async () => {
   ]);
 });
 
+test('a markerless Prepublished draft becomes Done even if the feed still matches', async () => {
+  const current = item(null, 'Prepublished');
+  current.content.title = prepared.summary;
+  current.start = { date: dateOnly(prepared.dtstart) };
+  const { api, calls } = fixture([current]);
+  const { events } = await sync(api, 'owner', 1, [prepared]);
+  assert.deepEqual(events.map(entry => [entry.item_id, entry.old_status, entry.new_status]),
+    [[current.id, 'Prepublished', 'Done']]);
+  assert.deepEqual(calls.filter(call => call.input?.fieldId === 'Status')
+    .map(call => [call.input.itemId, call.input.value.singleSelectOptionId]),
+  [[current.id, 'Done']]);
+});
+
 test('recovers a partial draft, sets Todo and clears missing optional fields', async () => {
-  const draft = item(prepared.id, null, 'unfinished');
-  draft.eventId = null;
-  draft.content.body = prepared.body;
-  draft.end = { date: '2026-10-20' };
-  draft.location = { text: 'Budapest' };
-  const { api, calls } = fixture([draft]);
-  const report = await sync(api, 'owner', 1,
-    [{ ...prepared, dtend: 'invalid', location: '' }]);
-  assert.equal(report.events[0].is_new, false);
-  assert.equal(report.events[0].old_status, null);
-  assert.equal(report.events[0].new_status, 'Todo');
-  assert.ok(!calls.some(call => call.operation === 'Create'));
-  const cleared = calls.filter(call => call.operation === 'Clear');
-  assert.deepEqual(cleared.map(call => call.input.fieldId), ['End', 'Location']);
-  assert.deepEqual(calls.find(call => call.input?.fieldId === 'Status').input.value,
-    { singleSelectOptionId: 'Todo' });
+  for (const id of [null, prepared.id]) {
+    const draft = item(id, null, 'unfinished');
+    draft.content.title = prepared.summary;
+    draft.content.body = prepared.body;
+    draft.end = { date: '2026-10-20' };
+    draft.location = { text: 'Budapest' };
+    const { api, calls } = fixture([draft]);
+    const report = await sync(api, 'owner', 1,
+      [{ ...prepared, dtend: 'invalid', location: '' }]);
+    assert.equal(report.events[0].is_new, false);
+    assert.equal(report.events[0].old_status, null);
+    assert.equal(report.events[0].new_status, 'Todo');
+    assert.equal(report.events[0].event_id, prepared.id);
+    assert.ok(!calls.some(call => call.operation === 'Create'));
+    assert.deepEqual(calls.filter(call => call.input?.fieldId === 'ID')
+      .map(call => call.input.value.text), id ? [] : [prepared.id]);
+    const cleared = calls.filter(call => call.operation === 'Clear');
+    assert.deepEqual(cleared.map(call => call.input.fieldId), ['End', 'Location']);
+    assert.deepEqual(calls.find(call => call.input?.fieldId === 'Status').input.value,
+      { singleSelectOptionId: 'Todo' });
+  }
 });
 
 test('ignores unrelated issues and drafts and fails on missing project fields before mutations',
@@ -517,14 +546,14 @@ test('GraphQL transport reports HTTP and GraphQL errors', async context => {
   await assert.rejects(client('query {}', {}), /denied/);
 });
 
-test('19 new events need eight requests, with at most 20 mutations per request', async () => {
+test('19 new events need nine requests, with at most 20 mutations per request', async () => {
   const events = loadEvents(Array.from({ length: 19 }, (_, index) =>
     ({ source: { ...event, summary: `Meet ${index}` } })));
   const { api, requests } = fixture([], { uniqueIds: true });
   const report = await sync(api, 'owner', 1, events);
   assert.equal(report.events.length, 19);
   assert.equal(new Set(report.events.map(change => change.item_id)).size, 19);
-  assert.equal(requests.length, 8);
+  assert.equal(requests.length, 9);
   for (const request of requests.filter(request => request.query.includes('mutation Batch'))) {
     assert.ok(Object.keys(request.variables).length <= 20);
     for (const key of Object.keys(request.variables))
@@ -594,7 +623,9 @@ test('creation batches retain project item IDs across batch boundaries', async (
   const { api, calls } = fixture([], { uniqueIds: true });
   const report = await sync(api, 'owner', 1, events);
   assert.equal(new Set(report.events.map(change => change.item_id)).size, 21);
-  assert.ok(!calls.some(call => call.input?.fieldId === 'ID'));
+  assert.deepEqual(calls.filter(call => call.input?.fieldId === 'ID')
+    .map(call => [call.input.itemId, call.input.value.text]),
+  report.events.map(entry => [entry.item_id, entry.event_id]));
 });
 
 test('a failed batch stops the sync instead of reporting partial success', async () => {
@@ -666,7 +697,6 @@ test('mixed deletion and creation batches retain project item IDs across batch b
   assert.equal(creations.length, 21);
   assert.deepEqual(report.events.map(change => change.item_id),
     creations.map(call => `created-${calls.indexOf(call) + 1}`));
-  assert.ok(!calls.some(call => call.input?.fieldId === 'ID'));
   const batches = requests.filter(request => request.query.includes('mutation Batch'));
   assert.match(batches[1].query, /deleteProjectV2Item/);
   assert.match(batches[1].query, /addProjectV2DraftIssue/);
@@ -714,6 +744,20 @@ test('feed ID overrides run before Title and Start matching', async () => {
   const { events } = await sync(api, 'owner', 1, [first, second]);
   assert.deepEqual(events.map(entry => [entry.item_id, entry.is_new]),
     [['created', true], [current.id, false]]);
+});
+
+test('ignores body-only feed IDs for matching and field updates', async () => {
+  const current = item(null, 'Todo', 'marker-only');
+  current.content.title = 'Previous title';
+  current.content.body = `My notes.\n\n${prepared.body}\n<!-- sync-project:${prepared.id} -->`;
+  const { api, calls } = fixture([current]);
+  const report = await sync(api, 'owner', 1, [prepared]);
+  assert.deepEqual(report.events.map(entry => [entry.item_id, entry.event_id, entry.is_new]),
+    [['created', prepared.id, true]]);
+  assert.deepEqual(calls.filter(call => call.input?.fieldId === 'ID')
+    .map(call => [call.input.itemId, call.input.value.text]), [['created', prepared.id]]);
+  assert.ok(!calls.some(call => call.input?.itemId === current.id ||
+    call.input?.draftIssueId === current.content.id));
 });
 
 test('a changed feed location reuses the existing Title and Start item without migration',
@@ -767,7 +811,7 @@ test('sheet-only events match existing Title and Start with no ID or a different
     const refresh = calls.find(call => call.operation === 'Refresh' &&
       call.input.draftIssueId === withoutId.content.id);
     assert.match(refresh.input.body, /előzetes esemény/);
-    assert.match(refresh.input.body, /<!-- sync-project:sheet-v1 -->/);
+    assert.doesNotMatch(refresh.input.body, /<!-- sync-project:/);
     assert.deepEqual(calls.filter(call => call.input?.fieldId === 'Status')
       .map(call => [call.input.itemId, call.input.value.singleSelectOptionId]),
     [['without-id', 'Prepublished']]);
@@ -788,11 +832,11 @@ test('sheet-only events reuse an existing different-ID item by Title and Start',
       current.id);
   });
 
-test('a saved sheet marker does not override Title and Start', async () => {
+test('a legacy sheet marker alone does not make an unmatched Todo draft managed', async () => {
   const sheet = sheetEvent();
   const wrongDate = item(null, 'Todo', 'wrong-date');
   wrongDate.content.title = sheet.summary;
-  wrongDate.content.body = sheetDescription(sheet);
+  wrongDate.content.body = `${sheetDescription(sheet)}\n<!-- sync-project:sheet-v1 -->`;
   wrongDate.start = { date: '2026-10-29' };
   const exact = item(null, 'Todo', 'exact');
   exact.content.title = sheet.summary;
@@ -802,7 +846,7 @@ test('a saved sheet marker does not override Title and Start', async () => {
   assert.ok(!calls.some(call => call.operation === 'Create'));
   assert.deepEqual(calls.filter(call => call.input?.fieldId === 'Status')
     .map(call => [call.input.itemId, call.input.value.singleSelectOptionId]),
-  [['exact', 'Prepublished'], ['wrong-date', 'Old']]);
+  [['exact', 'Prepublished']]);
 });
 
   test('a uniquely titled undated draft is reconciled with a dated sheet event', async () => {
@@ -819,6 +863,62 @@ test('a saved sheet marker does not override Title and Start', async () => {
     assert.deepEqual(calls.find(call => call.input?.fieldId === 'Status').input.value,
       { singleSelectOptionId: 'Prepublished' });
   });
+
+test('one undated manual draft represents all same-title sheet rows across syncs', async () => {
+  const summary = 'Balaton Park Circuit Pályanap';
+  const current = item(null, 'Todo', 'undated');
+  current.eventId = null;
+  current.content.title = summary;
+  current.content.body = `My notes.\n\n${divider}\n\n`;
+  const sheet = ['2026-10-21', '2026-10-28', '2026-11-04'].map(dtstart =>
+    sheetEvent({ summary, dtstart, dtend: null, comment: `Comment for ${dtstart}` }));
+  const { api, calls } = fixture([current]);
+  assert.deepEqual(await sync(api, 'owner', 1, [], sheet), { events: [] });
+  const writes = calls.filter(call => call.input);
+  assert.deepEqual(writes.map(call => call.operation), ['Refresh', 'Set']);
+  const [{ input: refresh }, { input: status }] = writes;
+  assert.equal(refresh.draftIssueId, current.content.id);
+  assert.ok(refresh.body.startsWith(`My notes.\n\n${divider}\n\n`));
+  assert.doesNotMatch(refresh.body, /<!-- sync-project:/);
+  for (const row of sheet)
+    assert.ok(refresh.body.includes(row.comment));
+  assert.equal(status.itemId, current.id);
+  assert.equal(status.fieldId, 'Status');
+  assert.deepEqual(status.value, { singleSelectOptionId: 'Prepublished' });
+
+  current.content.body = refresh.body;
+  current.status.name = 'Prepublished';
+  const next = fixture([current]);
+  await sync(next.api, 'owner', 1, [], sheet.toReversed());
+  assert.ok(!next.calls.some(call => call.input));
+
+  const absent = fixture([current]);
+  await sync(absent.api, 'owner', 1, [], []);
+  assert.deepEqual(absent.calls.filter(call => call.input?.fieldId === 'Status')
+    .map(call => [call.input.itemId, call.input.value.singleSelectOptionId]),
+  [[current.id, 'Done']]);
+});
+
+test('exact dated draft matches take precedence over an undated draft for sheet rows', async () => {
+  const first = sheetEvent({ comment: 'Dated occurrence' });
+  const second = sheetEvent({
+    dtstart: '2026-10-28', dtend: null, comment: 'Undated fallback occurrence',
+  });
+  const undated = item(null, 'Todo', 'undated');
+  undated.content.title = first.summary;
+  const dated = item(null, 'Todo', 'dated');
+  dated.content.title = first.summary;
+  dated.start = { date: first.dtstart };
+  const { api, calls } = fixture([undated, dated]);
+  await sync(api, 'owner', 1, [], [second, first]);
+  assert.ok(!calls.some(call => call.operation === 'Create' || call.input?.fieldId === 'Start'));
+  const bodies = new Map(calls.filter(call => call.operation === 'Refresh')
+    .map(call => [call.input.draftIssueId, call.input.body]));
+  assert.match(bodies.get(dated.content.id), /Dated occurrence/);
+  assert.doesNotMatch(bodies.get(dated.content.id), /Undated fallback occurrence/);
+  assert.match(bodies.get(undated.content.id), /Undated fallback occurrence/);
+  assert.doesNotMatch(bodies.get(undated.content.id), /Dated occurrence/);
+});
 
   test('one undated feed item matches multiple same-title sheet events', async () => {
     const first = sheetEvent({ summary: event.summary, dtstart: '2026-10-21' });
@@ -838,23 +938,30 @@ test('a saved sheet marker does not override Title and Start', async () => {
     { singleSelectOptionId: 'Prepublished' });
   });
 
-  test('an undated feed uses its unique sheet Start to match a dated project item', async () => {
+  test('a dated Project draft gets its exact sheet row before an undated feed draft', async () => {
     const undated = loadEvents([{
       google_evt: { url: event.url, summary: event.summary }
     }])[0];
-    const sheet = sheetEvent({ summary: event.summary, dtstart: dateOnly(event.dtstart) });
+    const exact = sheetEvent({ summary: event.summary, dtstart: dateOnly(event.dtstart),
+      comment: 'Exact dated sheet row' });
+    const remaining = sheetEvent({ summary: event.summary, dtstart: '2026-10-28', dtend: null });
     const dated = item(eventId({ ...event, location: 'Elsewhere' }), 'Done', 'dated');
     dated.content.title = event.summary;
-    dated.start = { date: dateOnly(event.dtstart) };
+    dated.start = { date: exact.dtstart };
     const legacy = item(null, 'Todo', 'undated');
     legacy.eventId = null;
     legacy.content.title = event.summary;
     const { api, calls } = fixture([dated, legacy]);
-    await sync(api, 'owner', 1, [undated], [sheet]);
+    const { events } = await sync(api, 'owner', 1, [undated], [remaining, exact]);
     assert.ok(!calls.some(call => call.operation === 'Create'));
-    assert.ok(!calls.some(call => call.input?.fieldId === 'ID'));
-    assert.ok(!calls.some(call =>
-      call.input?.fieldId === 'Start' && call.input.itemId === dated.id));
+    assert.deepEqual(calls.filter(call => call.input?.fieldId === 'ID')
+      .map(call => [call.input.itemId, call.input.value.text]), [[legacy.id, undated.id]]);
+    assert.ok(!calls.some(call => call.input?.fieldId === 'Start'));
+    assert.deepEqual(events.map(entry => [entry.item_id, entry.is_new, entry.new_status]),
+      [[legacy.id, false, 'Prepublished']]);
+    const datedBody = calls.find(call => call.operation === 'Refresh' &&
+      call.input.draftIssueId === dated.content.id).input.body;
+    assert.match(datedBody, /Exact dated sheet row/);
   });
 
   test('only same-title feed occurrences with a matching sheet Start are Prepublished', async () => {
@@ -865,7 +972,7 @@ test('a saved sheet marker does not override Title and Start', async () => {
     const report = await sync(
       api, 'owner', 1, [first, second], [firstSheet]);
     assert.equal(calls.filter(call => call.operation === 'Create').length, 2);
-    assert.deepEqual(report.events.map(value => value.event_id), [undefined, second.id]);
+    assert.deepEqual(report.events.map(value => value.event_id), [first.id, second.id]);
     assert.deepEqual(report.events.map(value => value.new_status), ['Prepublished', 'Todo']);
   });
 

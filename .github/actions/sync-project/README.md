@@ -32,22 +32,22 @@ Feed formatting and freshness are handled upstream, and the spreadsheet validate
 
 ## Matching and identities
 
-- Matching normally uses the event summary and draft Title, with Start to distinguish dates.
-- An event from `events_file` matches an existing draft by saved ID before matching by Title and Start. This override applies only to feed-to-project matching. Spreadsheet rows have no project ID to match on.
-- When both sides are dated, Start must match even if the title is unique.
-- A single undated item is reconciled with a single same-title dated source.
-- One undated feed event may match multiple same-summary sheet rows by title without creating extras.
+- Feed events match existing drafts first: saved ID, then exact Title and Start, then an unambiguous same-title match if either side is undated.
+- Sheet rows match the planned feed drafts (including new ones) and the remaining active Project drafts by exact summary/Title. An exact Start match takes priority. With no exact date match, a single undated candidate with that title can represent any number of remaining rows, without an ID. Unmatched rows each create a draft.
+- A lone undated candidate can take a single matching row's Start. In a series (multiple matching rows or other same-title candidates), the fallback stays undated. A sheet-only fallback lists its matched occurrences in date order and leaves its Start, End, and Location unchanged.
+- On the first synchronization round, an undated feed or draft item matched against a single
+  sheet item receives that row's Start date. If more sheet items with the same summary or Title
+  are added later, that now-dated draft no longer matches their undated fallback criteria; each
+  additional sheet item gets a new draft instead.
 - Existing project IDs are never changed or cleared.
-- Drafts created from the spreadsheet receive a sheet marker, but no Project ID field value or
-  event ID marker in their description.
+- Feed events save their ID in the Project `ID` field when it is empty. Sheet-only rows do not assign an ID.
 - Multiple non-expired project drafts with the same Title and Start are rejected.
 
 ## Synchronization behavior
 
-- Spreadsheet matches and sheet-only items become `Prepublished`, unless already `Done`.
-- Absent managed `Todo` items become `Old`; absent managed `Prepublished` items become `Done`.
-  A saved feed ID or explicit `sync-project:sheet-v1` body marker identifies managed drafts.
-  Manually created drafts with no matching feed or sheet item and no marker are left unchanged.
+- Spreadsheet matches and sheet-only items become `Prepublished`, unless already `Done`. A feed draft with a spreadsheet match also gets the spreadsheet notice in its description.
+- `Prepublished` drafts with no current spreadsheet match become `Done`, even if they still match the feed.
+- `Todo` drafts with no feed or spreadsheet match become `Old` only if they have a saved feed ID. Unmanaged `Todo` drafts are left unchanged.
 - Existing `Done` status has priority and is preserved.
 - Spreadsheet-only items are excluded from the email/report.
 - All drafts dated at least 14 days ago are deleted without identity checks or matching,
