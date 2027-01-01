@@ -8,7 +8,6 @@ const sheetUrl = 'https://docs.google.com/spreadsheets/d/'
   + '1ql2OTNJQ-6hbAz59UTB2rVH6Y6Xvm4LM9THtP5Imprw';
 const sheetNote = '### Ehhez a bejegyzéshez már szerepel egy előzetes esemény '
   + `[a táblázatban](${sheetUrl}/edit).\n\n---\n\n`;
-const sheetMarker = 'sheet-v1';
 
 /** Track exact summary and calendar-date pairs within one source. */
 class UniqueEventStarts {
@@ -135,6 +134,7 @@ function sheetDate(value) {
  * @param start Project Start date, if present.
  * @param end Project End date, if present.
  * @param cutoff Inclusive Unix timestamp in milliseconds.
+ * @returns Whether the selected date is at or before the cutoff.
  */
 function expired(start, end, cutoff) {
   const endTime = dateOnly(end) ? Date.parse(end) : NaN;
@@ -146,6 +146,7 @@ function expired(start, end, cutoff) {
  * Check whether a sheet row starts or ends on or after today.
  * @param event Sheet row with `dtstart` and optional `dtend`.
  * @param today Today as YYYY-MM-DD.
+ * @returns Whether the row starts or ends on or after today.
  */
 function futureSheetEvent(event, today) {
   return dateOnly(event.dtstart) >= today || dateOnly(event.dtend) >= today;
@@ -155,6 +156,7 @@ function futureSheetEvent(event, today) {
  * Generate a versioned feed identity for matching against saved Project IDs.
  * @param event A feed event; `google_evt` uses its URL, all others use normalized
  * summary, local start date, and normalized location.
+ * @returns Versioned SHA-256 identity string.
  */
 function eventId(event) {
   const identity = event.src_id === 'google_evt' ? [event.url] : [
@@ -180,6 +182,7 @@ function decodeEntities(text) {
 
 /**
  * Normalize an HTTP(S) URL for use inside Markdown angle brackets.
+ * @param value Raw URL, possibly containing HTML entities.
  * @returns The escaped URL without angle brackets, or null for invalid or unsupported URLs.
  */
 function linkTarget(value) {
@@ -194,6 +197,7 @@ function linkTarget(value) {
 
 /**
  * Convert common crawler HTML, preserving existing Markdown and Unicode text.
+ * @param value Optional raw HTML or Markdown text.
  * @returns Markdown text, or an empty string for non-string input.
  */
 function markdown(value = '') {
@@ -221,10 +225,10 @@ function markdown(value = '') {
 /**
  * Render a feed draft body with an editable notes section above the divider.
  * @param event Feed event with optional source links, description, and metadata.
- * @param id Managed ID to embed in the body, if any.
  * @param hasSheetNote Whether to add the spreadsheet notice.
+ * @returns Markdown draft body with a notes divider and generated feed details.
  */
-function description(event, id, hasSheetNote = false) {
+function description(event, hasSheetNote = false) {
   const links = `${event.url || ''}\n${event.urls || ''}`;
   const urls = [...new Set(links.match(/https?:\/\/[^\s<>"']+/g) || [])];
   const sections = urls.map(url => linkTarget(url)).filter(Boolean).map(url => `- <${url}>`);
@@ -237,27 +241,32 @@ function description(event, id, hasSheetNote = false) {
   for (const [label, value] of metadata)
     if (value)
       sections.push(`**${label}:** ${markdown(value)}\n`);
-  const marker = id || (hasSheetNote ? sheetMarker : null);
-  if (marker)
-    sections.push(`<!-- sync-project:${marker} -->`);
   const note = hasSheetNote ? sheetNote : '';
   return `${notesHeader}${notesDivider}\n\n${note}${sections.join('\n').trim()}`;
 }
 
 /**
  * Render the spreadsheet notice, source link, and comment below the notes divider.
- * @param event Sheet row with optional `url` and `comment`.
- * @param id Existing managed ID to preserve, if any.
+ * @param event Sheet row or group of same-title sheet rows.
+ * @returns Markdown draft body with the spreadsheet notice and available row details.
  */
-function sheetDescription(event, id) {
+function sheetDescription(event) {
   const sections = [];
-  const source = event.url ? linkTarget(event.url) : null;
-  if (source)
-    sections.push(`Forrás: ${source}`);
-  const comment = markdown(event.comment);
-  if (comment)
-    sections.push(comment);
-  sections.push(`<!-- sync-project:${id || sheetMarker} -->`);
+  for (const row of event.sheetRows ?? [event]) {
+    if (event.sheetRows) {
+      const dates = row.dtend && row.dtend !== row.dtstart
+        ? `${row.dtstart} – ${row.dtend}` : row.dtstart;
+      sections.push(`## ${dates}`);
+      if (row.location)
+        sections.push(markdown(row.location));
+    }
+    const source = row.url ? linkTarget(row.url) : null;
+    if (source)
+      sections.push(`Forrás: ${source}`);
+    const comment = markdown(row.comment);
+    if (comment)
+      sections.push(comment);
+  }
   return `${notesHeader}${notesDivider}\n\n${sheetNote}${sections.join('\n\n')}`;
 }
 
@@ -284,7 +293,7 @@ function loadEvents(raw) {
       ...event,
       summary: missingSummary ? 'Untitled Google event' : event.summary,
       id,
-      body: description(event, id)
+      body: description(event)
     };
   }));
 
@@ -490,6 +499,8 @@ class MutationBuilder {
 /**
  * Resolve an accessible Project by user or organization login and Project number.
  * @param api GraphQL client returning the response's `data`.
+ * @param owner GitHub user or organization login that owns the Project.
+ * @param number Project number under that owner.
  * @returns Promise of the Project node ID.
  */
 async function fetchProject(api, owner, number) {
@@ -578,42 +589,32 @@ async function fetchItems(api, project) {
  * @param mutations Queue that receives deletions.
  * @param cutoff Inclusive expiry timestamp in milliseconds.
  * @returns `existing` maps managed IDs to drafts; `assignedIds` maps those draft objects back
- * to their managed IDs; `managedItems` contains marked drafts; `draftItems` contains all
- * non-expired, non-archived drafts.
+ * to their managed IDs; `draftItems` contains all non-expired, non-archived drafts.
  */
 function indexItems(items, mutations, cutoff) {
   const existing = new Map();
   const assignedIds = new WeakMap();
-  const managedItems = new WeakSet();
   const draftItems = [];
   let deleted = 0;
   for (const item of items) {
     if (item.isArchived || item.content?.__typename !== 'DraftIssue')
       continue;
-    const marker = item.content.body?.match(
-      /<!-- sync-project:(event-v1-[a-f0-9]{64}|sheet-v1) -->/)?.[1];
-    const fieldId = item.eventId?.text;
-    const id = /^event-v1-[a-f0-9]{64}$/.test(fieldId || '') ? fieldId
-      : marker !== sheetMarker ? marker : null;
-    const managed = Boolean(id) || marker === sheetMarker;
     if (expired(item.start?.date, item.end?.date, cutoff)) {
       mutations.delete(item.id);
       deleted++;
       continue;
     }
     draftItems.push(item);
-    if (!managed)
+    const fieldId = item.eventId?.text;
+    if (!/^event-v1-[a-f0-9]{64}$/.test(fieldId || ''))
       continue;
-    managedItems.add(item);
-    if (id) {
-      if (existing.has(id))
-        throw new Error(`Duplicate managed project ID: ${id}`);
-      existing.set(id, item);
-      assignedIds.set(item, id);
-    }
+    if (existing.has(fieldId))
+      throw new Error(`Duplicate managed project ID: ${fieldId}`);
+    existing.set(fieldId, item);
+    assignedIds.set(item, fieldId);
   }
   console.log(`Scheduling ${deleted} expired draft(s) for deletion.`);
-  return { existing, assignedIds, managedItems, draftItems };
+  return { existing, assignedIds, draftItems };
 }
 
 /**
@@ -633,68 +634,6 @@ function groupBySummary(events, getSummary = event => event.summary) {
     eventsBySummary.set(summary, matches);
   }
   return eventsBySummary;
-}
-
-/**
- * Find an exact date match, or pair two singletons if either is undated.
- * @param start Source calendar date (YYYY-MM-DD), or null if undated.
- * @param candidates Target objects with the same title, if any.
- * @param getStart Function reading the candidate's calendar date, if present.
- * @param eventGroupCount Number of same-title events on the source side.
- * @returns The unique matching candidate, or null if absent or ambiguous.
- */
-function matchByStart(start, candidates, getStart, eventGroupCount) {
-  if (!candidates?.length)
-    return null;
-  if (candidates.length === 1 && eventGroupCount === 1 &&
-      (!start || !getStart(candidates[0])))
-    return candidates[0];
-  if (!start)
-    return null;
-  const matches = candidates.filter(candidate => getStart(candidate) === start);
-  return matches.length === 1 ? matches[0] : null;
-}
-
-/**
- * Pair feed events with eligible spreadsheet rows and render draft bodies for creation.
- * @param events Loaded feed snapshot with managed IDs.
- * @param sheetEvents Loaded sheet rows, before date filtering.
- * @param now Unix timestamp in milliseconds, used to derive today's UTC date.
- * @returns Feed events annotated with `hasSheetEvent` and a single `sheetEvent` if selected,
- * followed by eligible sheet-only rows. Multiple sheet matches can set the flag without a row.
- */
-function prepareEvents(events, sheetEvents, now) {
-  const seen = new Set();
-  for (const event of events) {
-    if (seen.has(event.id))
-      throw new Error(`Duplicate input event ID: ${event.id}`);
-    seen.add(event.id);
-  }
-  sheetEvents = sheetEvents.filter(event =>
-    futureSheetEvent(event, new Date(now).toISOString().slice(0, 10)));
-  const sheetEventsBySummary = groupBySummary(sheetEvents);
-  const feedEventsBySummary = groupBySummary(events);
-  const pairedSheetEvents = new Set();
-  const feedEvents = events.map(event => {
-    const candidates = sheetEventsBySummary.get(event.summary) ?? [];
-    const groupCount = feedEventsBySummary.get(event.summary).length;
-    const start = dateOnly(event.dtstart);
-    const sheetEvent = matchByStart(start, candidates, candidate => candidate.dtstart, groupCount);
-    const matchUndated = !start && groupCount === 1 && candidates.length > 1;
-    if (matchUndated)
-      candidates.forEach(candidate => pairedSheetEvents.add(candidate));
-    else if (sheetEvent)
-      pairedSheetEvents.add(sheetEvent);
-    const hasSheetEvent = Boolean(sheetEvent) || matchUndated;
-    return {
-      ...event,
-      hasSheetEvent,
-      sheetEvent,
-      body: description(event, hasSheetEvent ? null : event.id, hasSheetEvent),
-    };
-  });
-  const sheetOnlyEvents = sheetEvents.filter(event => !pairedSheetEvents.has(event));
-  return [...feedEvents, ...sheetOnlyEvents];
 }
 
 /**
@@ -720,12 +659,12 @@ function indexDraftItems(items) {
 
 /**
  * Claim saved-ID matches for feed events first, then match remaining events by title and date.
- * @param events Prepared feed and sheet-only events.
+ * @param events Loaded feed events.
  * @param existing Map from managed ID to active Project draft.
  * @param draftItems Active Project drafts, including drafts without managed IDs.
- * @returns `matched` maps event objects to drafts; `claimed` contains the matched item node IDs.
+ * @returns `matched` mapping events to drafts and `claimed` containing the matched draft IDs.
  */
-function matchItems(events, existing, draftItems) {
+function matchFeedItems(events, existing, draftItems) {
   const draftItemsBySummary = indexDraftItems(draftItems);
   const eventsBySummary = groupBySummary(events);
   const matched = new Map();
@@ -737,17 +676,91 @@ function matchItems(events, existing, draftItems) {
       claimed.add(item.id);
     }
   }
-  for (const event of events)
-    if (event.src_id !== 'sheet')
-      claim(event, existing.get(event.id));
+  const seen = new Set();
   for (const event of events) {
-    if (matched.has(event))
-      continue;
-    const start = dateOnly(event.dtstart) ?? dateOnly(event.sheetEvent?.dtstart);
-    claim(event, matchByStart(start, draftItemsBySummary.get(event.summary),
-      item => dateOnly(item.start?.date), eventsBySummary.get(event.summary).length));
+    if (seen.has(event.id))
+      throw new Error(`Duplicate input event ID: ${event.id}`);
+    seen.add(event.id);
+    claim(event, existing.get(event.id));
+  }
+  for (const event of events) {
+    const start = dateOnly(event.dtstart);
+    if (!matched.has(event) && start)
+      claim(event, draftItemsBySummary.get(event.summary)?.find(item => item.start?.date === start));
+  }
+  for (const [summary, group] of eventsBySummary) {
+    const candidates = (draftItemsBySummary.get(summary) ?? [])
+      .filter(item => !claimed.has(item.id));
+    const pending = group.filter(event => !matched.has(event));
+    const undatedFeed = pending.filter(event => !dateOnly(event.dtstart));
+    const undatedDrafts = candidates.filter(item => !dateOnly(item.start?.date));
+    if (undatedFeed.length === 1 && undatedDrafts.length === 1)
+      claim(undatedFeed[0], undatedDrafts[0]);
+    else if (pending.length === 1 && candidates.length === 1 &&
+        (undatedFeed.length || undatedDrafts.length))
+      claim(pending[0], candidates[0]);
   }
   return { matched, claimed };
+}
+
+/**
+ * Match eligible sheet rows against planned feed drafts and unclaimed active Project drafts.
+ * Match exact title and Start first, otherwise use the sole undated draft for that title.
+ * Multiple rows can share that undated draft without assigning it an arbitrary Start.
+ * @param events Planned feed events, updated in place with sheet-match metadata and draft bodies.
+ * @param sheetEvents Eligible spreadsheet rows in input order.
+ * @param draftItems Active Project drafts, including drafts without feed IDs.
+ * @param matched Map from events to existing drafts, extended with sheet matches.
+ * @param claimed Set of matched Project item node IDs, extended with sheet matches.
+ * @returns Feed events followed by sheet-only updates and unmatched rows, in sheet order.
+ * @throws If a sheet row has more than one exact dated candidate.
+ */
+function matchSheetItems(events, sheetEvents, draftItems, matched, claimed) {
+  const candidatesBySummary = groupBySummary([
+    ...events.map(event => ({ summary: event.summary, start: dateOnly(event.dtstart), event })),
+    ...draftItems.filter(item => !claimed.has(item.id)).map(item => ({
+      summary: item.content.title, start: dateOnly(item.start?.date), item,
+    })),
+  ]);
+  const rowsByCandidate = new Map();
+  const sheetUpdates = new Map();
+  for (const row of sheetEvents) {
+    const candidates = candidatesBySummary.get(row.summary) ?? [];
+    const dated = candidates.filter(candidate => candidate.start === row.dtstart);
+    if (dated.length > 1)
+      throw new Error(`Duplicate planned project event "${row.summary}" on ${row.dtstart}.`);
+    const undated = candidates.filter(candidate => !candidate.start);
+    const candidate = dated[0] ?? (undated.length === 1 ? undated[0] : null);
+    if (!candidate) {
+      sheetUpdates.set(row, row);
+      continue;
+    }
+    const rows = rowsByCandidate.get(candidate) ?? [];
+    rows.push(row);
+    rowsByCandidate.set(candidate, rows);
+  }
+  for (const [candidate, rows] of rowsByCandidate) {
+    // Keep the fallback undated in a series, even if only one row uses it this run.
+    const useRowFields = rows.length === 1 &&
+      (candidate.start !== null || candidatesBySummary.get(candidate.summary).length === 1);
+    if (candidate.event) {
+      candidate.event.hasSheetEvent = true;
+      if (useRowFields)
+        candidate.event.sheetEvent = rows[0];
+    } else {
+      const event = useRowFields ? rows[0] : {
+        summary: candidate.summary, src_id: 'sheet',
+        sheetRows: rows.toSorted((left, right) => left.dtstart.localeCompare(right.dtstart)),
+      };
+      sheetUpdates.set(rows[0], event);
+      matched.set(event, candidate.item);
+      claimed.add(candidate.item.id);
+    }
+  }
+  for (const event of events)
+    event.body = description(event, event.hasSheetEvent);
+  return [...events, ...sheetEvents.filter(row => sheetUpdates.has(row))
+    .map(row => sheetUpdates.get(row))];
 }
 
 /**
@@ -774,17 +787,18 @@ async function createItems(mutations, events, matched) {
  * @param event Prepared event, including whether it has a spreadsheet match.
  * @param item Project item node whose status may be unset.
  * @param fresh Whether this run created the draft.
- * @param unfinished Whether the item has neither an ID field value nor a status.
  * @returns Previous and desired status names as `{ oldStatus, newStatus }`; either can be null.
  */
-function statusFor(event, item, fresh, unfinished) {
+function statusFor(event, item, fresh) {
   const oldStatus = item?.status?.name ?? null;
   const prepublished = event.src_id === 'sheet' || event.hasSheetEvent;
   if (oldStatus === 'Done')
     return { oldStatus, newStatus: 'Done' };
   if (prepublished)
     return { oldStatus, newStatus: 'Prepublished' };
-  if (fresh || unfinished || oldStatus === 'Old')
+  if (oldStatus === 'Prepublished')
+    return { oldStatus, newStatus: 'Done' };
+  if (fresh || oldStatus === null || oldStatus === 'Old')
     return { oldStatus, newStatus: 'Todo' };
   return { oldStatus, newStatus: oldStatus };
 }
@@ -795,29 +809,27 @@ function statusFor(event, item, fresh, unfinished) {
  * @param fields Validated schema with status option IDs.
  * @param event Prepared event supplying new field values.
  * @param item Existing or newly created Project item node.
- * @param assignedIds Map from existing draft objects to their managed IDs.
  * @param fresh Whether the draft was just created with its title and body.
  * @returns `{ oldStatus, newStatus }` with the previous and desired status names, or null values.
  */
-function updateItem(mutations, fields, event, item, assignedIds, fresh) {
-  const unfinished = item && !item.eventId?.text && !item.status?.name;
+function updateItem(mutations, fields, event, item, fresh) {
   if (!fresh) {
     const { id, title, body } = item.content;
     const boundary = body?.search(notesBoundary) ?? -1;
-    const assignedId = assignedIds.get(item) ??
-      (event.src_id !== 'sheet' && !event.hasSheetEvent ? event.id : null);
     const generatedBody = event.src_id === 'sheet'
-      ? sheetDescription(event, assignedId)
-      : description(event, assignedId, event.hasSheetEvent);
+      ? sheetDescription(event)
+      : description(event, event.hasSheetEvent);
     const nextBody = boundary < 0 ? generatedBody
       : body.slice(0, boundary) + generatedBody.slice(notesHeader.length);
     if (title !== event.summary || body !== nextBody)
       mutations.refresh(id, event.summary, nextBody);
   }
-  const { oldStatus, newStatus } = statusFor(event, item, fresh, unfinished);
+  const { oldStatus, newStatus } = statusFor(event, item, fresh);
   if (newStatus !== oldStatus && newStatus !== null)
     mutations.setField(item.id, 'Status',
       { singleSelectOptionId: fields.statuses[newStatus] });
+  if (event.sheetRows)
+    return { oldStatus, newStatus };
   const start = dateOnly(event.dtstart) ?? dateOnly(event.sheetEvent?.dtstart);
   if ((item.start?.date || null) !== start)
     mutations.setField(item.id, 'Start', start ? { date: start } : null);
@@ -845,10 +857,14 @@ function updateItems(mutations, fields, events, matched, newItems, assignedIds) 
   for (const event of events) {
     const fresh = !matched.has(event);
     const item = matched.get(event) ?? newItems.get(event);
-    const status = updateItem(mutations, fields, event, item, assignedIds, fresh);
+    const assignedId = assignedIds.get(item);
+    const newId = !item.eventId?.text && event.src_id !== 'sheet' ? event.id : undefined;
+    if (newId)
+      mutations.setField(item.id, 'ID', { text: newId });
+    const status = updateItem(mutations, fields, event, item, fresh);
     if (event.src_id !== 'sheet')
       report.events.push({
-        event_id: fresh && !event.hasSheetEvent ? event.id : assignedIds.get(item),
+        event_id: assignedId ?? newId,
         item_id: item.id,
         item_database_id: item.fullDatabaseId,
         summary: event.summary,
@@ -868,20 +884,18 @@ function updateItems(mutations, fields, events, matched, newItems, assignedIds) 
  * @param mutations Queue for status updates.
  * @param fields Validated schema with status option IDs.
  * @param items Active Project drafts.
- * @param managedItems Set of existing drafts with feed or spreadsheet markers.
+ * @param assignedIds Map from existing draft objects to their saved feed IDs.
  * @param claimed Set of Project item node IDs matched to current events.
  */
-function markAbsentItems(mutations, fields, items, managedItems, claimed) {
+function markAbsentItems(mutations, fields, items, assignedIds, claimed) {
   for (const item of items) {
-    if (!managedItems.has(item))
-      continue;
     if (claimed.has(item.id))
       continue;
-    const statusMap = { 'Todo': 'Old', 'Prepublished': 'Done' };
-    if (item.status?.name in statusMap)
-      mutations.setField(item.id, 'Status', {
-        singleSelectOptionId: fields.statuses[statusMap[item.status?.name]]
-      });
+    const status = item.status?.name;
+    if (status === 'Prepublished')
+      mutations.setField(item.id, 'Status', { singleSelectOptionId: fields.statuses.Done });
+    else if (status === 'Todo' && assignedIds.has(item))
+      mutations.setField(item.id, 'Status', { singleSelectOptionId: fields.statuses.Old });
   }
 }
 
@@ -900,13 +914,16 @@ async function sync(api, owner, number, events, sheetEvents = []) {
   const items = await fetchItems(api, project);
   const mutations = new MutationBuilder(api, project, fields);
   const now = Date.now();
-  const prepared = prepareEvents(events, sheetEvents, now);
+  const today = new Date(now).toISOString().slice(0, 10);
+  const eligibleRows = sheetEvents.filter(event => futureSheetEvent(event, today));
   const cutoff = now - 14 * 24 * 60 * 60 * 1000;
-  const { existing, assignedIds, managedItems, draftItems } = indexItems(items, mutations, cutoff);
-  const { matched, claimed } = matchItems(prepared, existing, draftItems);
-  const newItems = await createItems(mutations, prepared, matched);
-  const report = updateItems(mutations, fields, prepared, matched, newItems, assignedIds);
-  markAbsentItems(mutations, fields, draftItems, managedItems, claimed);
+  const { existing, assignedIds, draftItems } = indexItems(items, mutations, cutoff);
+  const feedEvents = events.map(event => ({ ...event }));
+  const { matched, claimed } = matchFeedItems(feedEvents, existing, draftItems);
+  const reconciled = matchSheetItems(feedEvents, eligibleRows, draftItems, matched, claimed);
+  const newItems = await createItems(mutations, reconciled, matched);
+  const report = updateItems(mutations, fields, reconciled, matched, newItems, assignedIds);
+  markAbsentItems(mutations, fields, draftItems, assignedIds, claimed);
 
   console.log(`Applying event data field mutations.`);
   await mutations.run(); // < MUTATION HERE
